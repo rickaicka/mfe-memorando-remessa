@@ -1,4 +1,4 @@
-name: Publicar imagem Docker - daruix-mfe-remessas
+name: Build e Deploy - Daruix Hub BFF
 
 on:
   push:
@@ -8,39 +8,41 @@ on:
       - "v*.*.*"
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: daruix-bff-production
+  cancel-in-progress: false
+
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: rickaicka/mfe-memorando-remessa
+  IMAGE_NAME: rickaicka/daruix-hub-bff
 
 jobs:
   build-and-push:
-    name: Build e publicação
+    name: Build e publicacao GHCR
     runs-on: ubuntu-latest
-    concurrency:
-      group: deploy-remessas
-      cancel-in-progress: false
-
     permissions:
       contents: read
       packages: write
-
     steps:
-      - name: Baixar código
-        uses: actions/checkout@v6
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@v3
 
-      - name: Autenticar no GHCR
-        uses: docker/login-action@v4
+      - name: Login no GHCR
+        uses: docker/login-action@v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Gerar tags da imagem
+      - name: Gerar tags
         id: metadata
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
@@ -48,8 +50,8 @@ jobs:
             type=ref,event=tag
             type=sha,prefix=sha-
 
-      - name: Compilar e publicar imagem
-        uses: docker/build-push-action@v7
+      - name: Build e push
+        uses: docker/build-push-action@v6
         with:
           context: .
           file: ./Dockerfile
@@ -59,94 +61,93 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy-vps:
-    name: Deploy VPS - remessas
+  deploy:
+    name: Atualizar BFF na VPS
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: production
-    env:
-      VPS_HOST: ${{ secrets.VPS_HOST }}
-      VPS_USER: ${{ secrets.VPS_USER }}
-      VPS_PORT: ${{ vars.VPS_PORT || '22' }}
-      VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
-      VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-    permissions:
-      contents: read
-
     steps:
-      - name: Validar configuração do deploy
-        shell: bash
+      - name: Configurar SSH e verificar identidade da VPS
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
         run: |
           set -euo pipefail
-          failed=0
-          for name in VPS_HOST VPS_USER VPS_SSH_KEY VPS_KNOWN_HOSTS; do
-            value="${!name}"
-            if [[ -z "${value//[[:space:]]/}" ]]; then
-              echo "::error::Secret $name ausente ou vazio. Configure em Settings > Secrets and variables > Actions ou no environment production deste repositório."
-              failed=1
+          : "${VPS_HOST:?Configure VPS_HOST no environment production}"
+          : "${VPS_USER:?Configure VPS_USER no environment production}"
+          : "${VPS_SSH_KEY:?Configure VPS_SSH_KEY no environment production}"
+
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/deploy_key"
+          chmod 600 "$HOME/.ssh/deploy_key"
+          ssh-keygen -y -P '' -f "$HOME/.ssh/deploy_key" > /dev/null
+
+          # Fingerprint ED25519 confirmado no console da VPS em 18/11/2026.
+          # A chave obtida pela rede só é aceita se corresponder a ele.
+          expected='SHA256:5PMmoD2uW6V406XLTnVtACa6236J5qTZSN38pba4uk0'
+          ssh-keyscan -T 10 -p "$VPS_PORT" -t ed25519 "$VPS_HOST" > "$RUNNER_TEMP/vps.scan" 2>/dev/null
+          pins="$RUNNER_TEMP/daruix_known_hosts"
+          : > "$pins"
+          while read -r host keytype key rest; do
+            [[ "$keytype" == ssh-ed25519 ]] || continue
+            printf '%s %s\n' "$keytype" "$key" > "$RUNNER_TEMP/vps.pub"
+            actual="$(ssh-keygen -lf "$RUNNER_TEMP/vps.pub" -E sha256 | awk '{print $2}')"
+            if [[ "$actual" == "$expected" ]]; then
+              printf 'daruix-production %s %s\n' "$keytype" "$key" > "$pins"
+              break
             fi
-          done
-          if (( failed )); then
-            exit 1
-          fi
-          if [[ "$VPS_USER" == *[[:space:]@/]* || "$VPS_USER" == -* ]]; then
-            echo '::error::VPS_USER inválido. Informe somente o usuário SSH, por exemplo ricardo, sem espaços ou @host.'
-            exit 1
-          fi
-          if [[ "$VPS_HOST" == *[[:space:]@/]* || "$VPS_HOST" == -* ]]; then
-            echo '::error::VPS_HOST inválido. Informe somente o IP ou hostname, sem usuário, protocolo, porta ou espaços. Para IPv6, use o endereço sem colchetes.'
-            exit 1
-          fi
-          if [[ ! "$VPS_PORT" =~ ^[0-9]{1,5}$ ]]; then
-            echo '::error::A variável VPS_PORT deve conter uma porta numérica entre 1 e 65535.'
-            exit 1
-          fi
-          if (( 10#$VPS_PORT < 1 || 10#$VPS_PORT > 65535 )); then
-            echo '::error::A variável VPS_PORT deve estar entre 1 e 65535.'
-            exit 1
-          fi
+          done < "$RUNNER_TEMP/vps.scan"
+          test -s "$pins" || { echo '::error::Fingerprint da VPS divergente ou indisponivel.'; exit 1; }
+          echo 'Identidade SSH da VPS verificada.'
 
-      - name: Configurar SSH
-        shell: bash
+      - name: Deploy via SSH
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ vars.VPS_PORT || '22' }}
         run: |
           set -euo pipefail
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-
-      - name: Atualizar remessas na VPS
-        shell: bash
-        run: |
-          set -euo pipefail
-          ssh -T -i ~/.ssh/id_ed25519 -p "$VPS_PORT" -l "$VPS_USER" \
-            -o BatchMode=yes -o StrictHostKeyChecking=yes \
-            -o IdentitiesOnly=yes -o ConnectTimeout=20 \
-            -- "$VPS_HOST" 'bash -se' <<'REMOTE'
+          ssh -i "$HOME/.ssh/deploy_key" -p "$VPS_PORT" \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o HostKeyAlias=daruix-production \
+            -o HostKeyAlgorithms=ssh-ed25519 \
+            -o UserKnownHostsFile="$RUNNER_TEMP/daruix_known_hosts" \
+            -o ConnectTimeout=15 \
+            -o ServerAliveInterval=15 \
+            -o ServerAliveCountMax=3 \
+            "$VPS_USER@$VPS_HOST" 'bash -se' <<'REMOTE'
           set -euo pipefail
           cd /opt/daruix-hub
-          # A VPS precisa ter acesso pré-configurado ao GHCR, caso a imagem seja privada.
-          docker compose -f compose.yml -f compose.source.yml pull remessas
-          docker compose -f compose.yml -f compose.source.yml up -d --no-deps --force-recreate remessas
-          container_id="$(docker compose -f compose.yml -f compose.source.yml ps -q remessas)"
-          test -n "$container_id"
-          for attempt in $(seq 1 30); do
-            status="$(docker inspect -f '{{.State.Status}}' "$container_id")"
-            health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id")"
-            if [ "$status" = running ] && { [ "$health" = healthy ] || [ "$health" = none ]; }; then
-              echo 'Deploy remessas concluído: container em execução, health='"$health"
-              exit 0
-            fi
-            if [ "$status" != running ] || [ "$health" = unhealthy ]; then
-              docker logs --tail 80 "$container_id" || true
-              echo 'Deploy remessas falhou: status='"$status"' health='"$health" >&2
-              exit 1
-            fi
-            sleep 2
+
+          docker compose -f compose.yml -f compose.source.yml pull bff
+          echo 'Conferindo e aplicando migrations pendentes na VPS...'
+          docker compose -f compose.yml -f compose.source.yml run --rm -T --no-deps \
+            --entrypoint python bff manage.py migrate --noinput
+          docker compose -f compose.yml -f compose.source.yml up -d --no-deps --force-recreate bff
+
+          echo 'Aguardando healthcheck...'
+          for i in $(seq 1 30); do
+            status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' daruix-hub-bff)"
+            case "$status" in
+              healthy)
+                echo 'BFF atualizado e saudavel'
+                exit 0
+                ;;
+              unhealthy|none)
+                echo "Healthcheck invalido: $status"
+                docker logs --tail=80 daruix-hub-bff
+                exit 1
+                ;;
+            esac
+            sleep 5
           done
-          docker logs --tail 80 "$container_id" || true
-          echo 'Timeout aguardando healthcheck do remessas' >&2
+          echo 'Timeout aguardando healthcheck'
+          docker logs --tail=80 daruix-hub-bff
           exit 1
           REMOTE
