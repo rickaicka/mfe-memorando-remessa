@@ -152,49 +152,60 @@
 
 }
 
-/* Prévia interna do PDF: não depende de window.open nem da barra de tabs do Shell. */
-.mr-pdf-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 20000;
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
-  background: rgba(8, 17, 32, .72);
-  box-sizing: border-box;
+.mr-native { width: 100%; min-height: 44px; box-sizing: border-box; padding: 8px 12px; border: 1px solid #bcc3cf; border-radius: 8px; background: white; color: inherit; font: inherit; }
+
+.mr-pdf-modal {
+  --width: min(100%, 58rem);
+  --height: min(92dvh, 58rem);
+  --border-radius: 12px;
 }
 .mr-pdf-dialog {
-  width: min(960px, 100%);
-  height: min(92dvh, 100%);
-  min-height: 0;
+  --border: var(--drx-gray-400, #d7dce5);
   display: flex;
   flex-direction: column;
-  background: #fff;
-  border-radius: 12px;
-  overflow: hidden;
-  box-shadow: 0 20px 60px rgba(0,0,0,.28);
+  box-sizing: border-box;
+  height: 100%;
+  min-height: 0;
+  background: white;
+  color: var(--drx-gray-800, #252831);
+  font-family: var(--drx-font-family-body, 'Quicksand', sans-serif);
 }
-.mr-pdf-dialog__header {
-  padding: 14px 16px;
+.mr-pdf-dialog__header, .mr-pdf-dialog__actions, .mr-pdf-dialog__preview nav {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid #e4e7ef;
+  gap: .5rem;
+  padding: .75rem 1rem;
+  background: white;
 }
-.mr-pdf-dialog__close { background: transparent; border: 0; padding: 8px; font-size: 19px; cursor: pointer; }
-.mr-pdf-dialog__status { display: flex; flex: 1; gap: 12px; align-items: center; justify-content: center; padding: 20px; }
-.mr-pdf-dialog__status--error { color: #b91f2d; }
-.mr-pdf-dialog__preview { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #f3f4f7; }
-.mr-pdf-dialog__preview iframe { border: 0; width: 100%; flex: 1; min-height: 0; }
-.mr-pdf-dialog__preview p { padding: 8px 14px; margin: 0; font-size: 12px; text-align: center; color: #555; }
-.mr-pdf-dialog__actions { display: flex; gap: 8px; padding: 12px; border-top: 1px solid #e4e7ef; }
-.mr-pdf-dialog__actions button { flex: 1; min-width: 0; border: 1px solid #d5dbe5; border-radius: 8px; padding: 12px 4px; background: #fff; color: #25304b; font: inherit; font-size: 13px; cursor: pointer; }
-.mr-pdf-dialog__actions button:disabled { opacity: .45; cursor: not-allowed; }
-.mr-pdf-dialog__actions .mr-pdf-dialog__primary { background: #c52231; color: #fff; border-color: #c52231; }
-@media(max-width:767px) {
-  .mr-pdf-overlay { padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-  .mr-pdf-dialog { height: 100%; max-height: 100%; border-radius: 0; }
-  .mr-pdf-dialog__preview iframe { min-height: 0; }
-  .mr-pdf-dialog__actions { padding: 10px 12px; }
+.mr-pdf-dialog__header { justify-content: space-between; border-bottom: 1px solid var(--border); }
+.mr-pdf-dialog__header h2 {
+  margin: 0;
+  font: 600 1rem/1.35 var(--drx-font-family-display, 'Science Gothic', sans-serif);
 }
+.mr-pdf-dialog__preview, .mr-pdf-dialog__status {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  background: var(--drx-gray-200, #f6f8fb);
+}
+.mr-pdf-dialog__preview iframe { width: 100%; min-height: 0; border: 0; flex: 1; }
+.mr-pdf-dialog__preview p, .mr-pdf-dialog__status { padding: 1rem; text-align: center; }
+.mr-pdf-dialog__status { justify-content: center; align-items: center; gap: .75rem; }
+.mr-pdf-dialog__status--error { color: var(--drx-red-500, #b91f2d); }
+.mr-pagina { flex: 1; min-height: 0; overflow: auto; padding: .75rem; }
+.mr-pagina img { display: block; width: 100%; height: auto; box-shadow: 0 1px 5px #202c4224; }
+.mr-pdf-dialog__preview nav { justify-content: center; }
+.mr-pdf-dialog__actions { justify-content: flex-end; border-top: 1px solid var(--border); }
+@media (max-width: 767px) {
+  .mr-pdf-modal { --width: 100%; --height: 100%; --border-radius: 0; }
+  .mr-pdf-dialog__header { padding-top: calc(.75rem + var(--ion-safe-area-top, env(safe-area-inset-top, 0px))); }
+  .mr-pdf-dialog__actions {
+    justify-content: center;
+    padding-bottom: calc(1rem + var(--ion-safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+  }
+}
+
+.mr-fornecedor-opcao { width: 100%; padding: .625rem .75rem; text-align: left; overflow-wrap: anywhere; border: 1px solid var(--mr-border); border-radius: .375rem; background: white; color: inherit; font: inherit; cursor: pointer; }
+.mr-fornecedor-opcao:focus-visible, .mr-fornecedor-opcao:hover { background: var(--mr-bg); }

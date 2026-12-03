@@ -165,6 +165,18 @@ export class MemorandoRemessaService {
     return this.http.put<MemorandoNotaFiscal[]>(`${this.resourceUrl}/${id}/notas/`, { invoices });
   }
 
+  buscarFornecedores(search: string) {
+    return this.http.get<{ names: string[] }>(
+      `${this.resourceUrl}/fornecedores/`, { params: { search } },
+    );
+  }
+
+  paginaPdf(id: number, pagina: number) {
+    return this.http.get<{image: string; pages: number}>(
+      `${this.resourceUrl}/${id}/imprimir/`, { params: { pagina } },
+    );
+  }
+
   imprimir(id: number): Observable<Blob> {
     return this.http.get(`${this.resourceUrl}/${id}/imprimir/`, { responseType: 'blob' });
   }

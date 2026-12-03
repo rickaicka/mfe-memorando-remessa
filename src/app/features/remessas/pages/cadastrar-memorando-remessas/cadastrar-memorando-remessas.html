@@ -55,7 +55,21 @@
             <div class="mr-invoice-grid">
               <div class="mr-field"><label>Número da NF <span class="mr-required">*</span></label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.number" (ionInput)="alterarNota(i, 'number', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label>Série</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.series" (ionInput)="alterarNota(i, 'series', $any($event).detail.value ?? '')" /></div>
-              <div class="mr-field"><label>Razão social</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.issuer_name" (ionInput)="alterarNota(i, 'issuer_name', $any($event).detail.value ?? '')" /></div>
+              <div class="mr-field"><label [attr.for]="'emissao-' + i">Data de emissão da NF</label>
+                <input class="mr-native" type="date" [id]="'emissao-' + i" [value]="nota.issue_date || ''" (input)="alterarNota(i, 'issue_date', $any($event.target).value)" />
+              </div>
+              <div class="mr-field" (focusout)="sairDoFornecedor($event)" (keydown.escape)="fecharFornecedores()">
+                <label [attr.for]="'emitente-' + i">Razão social</label>
+                <input class="mr-native" [id]="'emitente-' + i" autocomplete="off" [value]="nota.issuer_name"
+                  (focus)="buscarFornecedor(i, nota.issuer_name)"
+                  (input)="alterarNota(i, 'issuer_name', $any($event.target).value); buscarFornecedor(i, $any($event.target).value)" />
+                @if (linhaFornecedor() === i) {
+                  @if (avisoFornecedor()) { <small role="status">{{ avisoFornecedor() }}</small> }
+                  @for (nome of fornecedores(); track nome) {
+                    <button class="mr-fornecedor-opcao" type="button" (click)="alterarNota(i, 'issuer_name', nome); fecharFornecedores()">{{ nome }}</button>
+                  }
+                }
+              </div>
               <div class="mr-field"><label>Nome fantasia</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.trade_name" (ionInput)="alterarNota(i, 'trade_name', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label>CNPJ do emitente</label><ion-input class="mr-control" mode="md" fill="outline" inputmode="numeric" [value]="nota.issuer_document" (ionInput)="alterarNota(i, 'issuer_document', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label>Valor total (R$)</label><ion-input class="mr-control" mode="md" fill="outline" type="number" [value]="nota.total_value ?? ''" (ionInput)="alterarNota(i, 'total_value', $any($event).detail.value ?? '')" /></div>
@@ -106,12 +120,12 @@
     </footer>
     <ion-action-sheet header="Ações do memorando" [isOpen]="menuSalvarAberto()" [buttons]="opcoesMenuSalvar" (didDismiss)="menuSalvarAberto.set(false)" />
     <ion-action-sheet header="Adicionar nota fiscal" [isOpen]="menuNotaAberto()" [buttons]="opcoesMenuNota" (didDismiss)="menuNotaAberto.set(false)" />
-    @if (pdfAberto()) {
-      <div class="mr-pdf-overlay" role="presentation" (click)="fecharPdf()">
+    <ion-modal class="mr-pdf-modal" [isOpen]="pdfAberto()" (didDismiss)="fecharPdf()">
+      <ng-template>
         <section class="mr-pdf-dialog" role="dialog" aria-modal="true" aria-label="Visualizar PDF do memorando" (click)="$event.stopPropagation()">
           <header class="mr-pdf-dialog__header">
-            <strong>PDF do memorando</strong>
-            <button type="button" class="mr-pdf-dialog__close" (click)="fecharPdf()" aria-label="Fechar visualização">✕</button>
+            <h2>PDF do memorando</h2>
+            <drx-button variant="tertiary" font="gothic" (click)="fecharPdf()">Fechar</drx-button>
           </header>
           @if (pdfCarregando()) {
             <div class="mr-pdf-dialog__status"><ion-spinner name="crescent" /> Gerando PDF...</div>
@@ -119,18 +133,30 @@
             <div class="mr-pdf-dialog__status mr-pdf-dialog__status--error" role="alert">{{ pdfErro() }}</div>
           } @else if (pdfSeguro()) {
             <div class="mr-pdf-dialog__preview">
+              @if (pdfMobile) {
+                @if (imagemPagina()) {
+                  <div class="mr-pagina"><img [src]="imagemPagina()" [alt]="'Página ' + pagina()" /></div>
+                } @else if (erroPagina()) {
+                  <drx-button variant="tertiary" font="gothic" (click)="carregarPagina(pagina())">Tentar carregar a prévia novamente</drx-button>
+                } @else { <p role="status">Carregando página...</p> }
+                @if (paginas() > 1) {
+                  <nav aria-label="Páginas do PDF"><drx-button variant="tertiary" font="gothic" [disabled]="pagina() <= 1" (click)="carregarPagina(pagina()-1)">Anterior</drx-button>
+                    {{ pagina() }} / {{ paginas() }}
+                    <drx-button variant="tertiary" font="gothic" [disabled]="pagina() >= paginas()" (click)="carregarPagina(pagina()+1)">Próxima</drx-button></nav>
+                }
+              } @else {
               <iframe [src]="pdfSeguro()" title="Prévia do PDF" loading="eager"></iframe>
               <p>Se a prévia não aparecer neste dispositivo, escolha Baixar ou Compartilhar.</p>
+              }
             </div>
           }
           <footer class="mr-pdf-dialog__actions">
-            <button type="button" (click)="fecharPdf()">Fechar</button>
-            <button type="button" [disabled]="!pdfSeguro()" (click)="baixarPdf()">Baixar PDF</button>
-            <button type="button" class="mr-pdf-dialog__primary" [disabled]="!pdfSeguro()" (click)="compartilharPdf()">Compartilhar</button>
+            <drx-button variant="secondary" font="gothic" [disabled]="!pdfSeguro()" (click)="baixarPdf()">Baixar PDF</drx-button>
+            <drx-button variant="primary" font="gothic" [disabled]="!pdfSeguro()" (click)="compartilharPdf()">Compartilhar</drx-button>
           </footer>
         </section>
-      </div>
-    }
+      </ng-template>
+    </ion-modal>
     <ion-toast position="top" [isOpen]="toastOpen()" [message]="toastMessage()" [duration]="2500" (didDismiss)="toastOpen.set(false)" />
   </form>
 </section>

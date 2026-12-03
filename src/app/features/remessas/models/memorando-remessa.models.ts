@@ -263,6 +263,7 @@ export interface MemorandoNotaFiscal {
   id?: number;
   number: string;
   series: string;
+  issue_date?: string | null;
   issuer_name: string;
   trade_name: string;
   issuer_document: string;

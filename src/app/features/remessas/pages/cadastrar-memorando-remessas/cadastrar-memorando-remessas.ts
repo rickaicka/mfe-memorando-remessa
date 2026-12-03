@@ -27,6 +27,7 @@ import {
   IonToast,
   IonButton,
   IonActionSheet,
+  IonModal,
 } from '@ionic/angular/standalone';
 
 import { Camera, CameraResultType, CameraSource } from '@capacitor/camera';
@@ -63,6 +64,7 @@ import {
   Observable,
   of,
   Subject,
+  Subscription,
   switchMap,
   timer,
   tap,
@@ -107,6 +109,7 @@ interface ArquivoPendente {
     IonToast,
     IonButton,
     IonActionSheet,
+  IonModal,
     HubIconComponent,
     ButtonComponent,
     CardSquareComponent,
@@ -238,7 +241,7 @@ export class CadastrarMemorandoRemessas {
    */
   readonly existingAttachments = signal<MemorandoArquivo[]>([]);
 
-  readonly notas = signal<MemorandoNotaFiscal[]>([]);
+  readonly notas = signal<(MemorandoNotaFiscal & { sugerirFornecedor?: boolean })[]>([]);
   readonly readingNote = signal(false);
   readonly memorandoId = signal<number | null>(null);
 
@@ -379,7 +382,7 @@ export class CadastrarMemorandoRemessas {
       .subscribe({
         next: (result) => {
           const { warnings, raw_text, id, ...note } = result;
-          this.notas.update((items) => [...items, note]);
+          this.notas.update((items) => [...items, { ...note, sugerirFornecedor: !note.issuer_name?.trim() }]);
           this.exibirMensagem(warnings?.join(' ') || 'Confira os dados extraídos antes de salvar.');
         },
         error: (err: HttpErrorResponse) =>
@@ -406,8 +409,42 @@ export class CadastrarMemorandoRemessas {
 
   alterarNota(index: number, field: keyof MemorandoNotaFiscal, value: string): void {
     this.notas.update((items) =>
-      items.map((item, i) => (i === index ? { ...item, [field]: value } : item)),
+      items.map((item, i) => (i === index ? { ...item, [field]: field === 'issue_date' && !value ? null : value } : item)),
     );
+  }
+
+  readonly fornecedores = signal<string[]>([]);
+  readonly linhaFornecedor = signal<number | null>(null);
+  readonly avisoFornecedor = signal('');
+  private consultaFornecedor?: Subscription;
+
+  fecharFornecedores(): void {
+    this.consultaFornecedor?.unsubscribe();
+    this.linhaFornecedor.set(null);
+    this.fornecedores.set([]);
+    this.avisoFornecedor.set('');
+  }
+
+  sairDoFornecedor(event: FocusEvent): void {
+    if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) {
+      this.fecharFornecedores();
+    }
+  }
+
+  buscarFornecedor(index: number, valor: string): void {
+    this.fecharFornecedores();
+    this.linhaFornecedor.set(index);
+    this.avisoFornecedor.set('Buscando fornecedores...');
+    this.consultaFornecedor = timer(250).pipe(
+      switchMap(() => this.service.buscarFornecedores((valor ?? '').trim())),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: ({ names }) => {
+        this.fornecedores.set(names);
+        this.avisoFornecedor.set(names.length ? '' : 'Nenhum fornecedor ativo encontrado.');
+      },
+      error: () => this.avisoFornecedor.set('Falha na consulta. Você pode digitar a razão social.'),
+    });
   }
 
   removerNota(index: number): void {
@@ -416,6 +453,32 @@ export class CadastrarMemorandoRemessas {
 
   /** Abre um visualizador real, com download alternativo se o PDF não renderizar. */
   /** O visualizador pertence ao próprio MFE: nenhum pop-up ou aba about:blank. */
+  readonly pdfMobile = Capacitor.isNativePlatform() || window.matchMedia('(max-width: 900px), (pointer: coarse)').matches;
+  readonly pagina = signal(1);
+  readonly paginas = signal(1);
+  readonly imagemPagina = signal('');
+  readonly erroPagina = signal(false);
+  private geracaoPdf = 0;
+
+  carregarPagina(numero: number): void {
+    const id = this.memorandoId();
+    if (id === null) return;
+    const geracao = this.geracaoPdf;
+    this.pagina.set(numero);
+    this.imagemPagina.set('');
+    this.erroPagina.set(false);
+    this.service.paginaPdf(id, numero).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+      next: resposta => {
+        if (this.geracaoPdf !== geracao || this.pagina() !== numero) return;
+        this.paginas.set(resposta.pages);
+        this.imagemPagina.set('data:image/png;base64,' + resposta.image);
+      },
+      error: () => {
+        if (this.geracaoPdf === geracao && this.pagina() === numero) this.erroPagina.set(true);
+      },
+    });
+  }
+
   readonly pdfAberto = signal(false);
   readonly pdfCarregando = signal(false);
   readonly pdfErro = signal<string | null>(null);
@@ -431,6 +494,7 @@ export class CadastrarMemorandoRemessas {
       return;
     }
     this.liberarPdf();
+    const geracao = this.geracaoPdf;
     this.pdfNome.set(`memorando-${id}.pdf`);
     this.pdfErro.set(null);
     this.pdfAberto.set(true);
@@ -448,10 +512,11 @@ export class CadastrarMemorandoRemessas {
             if (pdf.size < 5 || (await pdf.slice(0, 5).text()) !== '%PDF-') {
               throw new Error('O servidor não retornou um PDF válido.');
             }
-            if (!this.pdfAberto()) return;
+            if (!this.pdfAberto() || geracao !== this.geracaoPdf) return;
             this.pdfBlob = new Blob([pdf], { type: 'application/pdf' });
             this.pdfUrl = URL.createObjectURL(this.pdfBlob);
             this.pdfSeguro.set(this.sanitizer.bypassSecurityTrustResourceUrl(this.pdfUrl));
+            if (this.pdfMobile) this.carregarPagina(1);
           } catch (erro) {
             this.pdfErro.set(erro instanceof Error ? erro.message : 'Falha ao preparar o PDF.');
           } finally {
@@ -505,6 +570,9 @@ export class CadastrarMemorandoRemessas {
   }
 
   private liberarPdf(): void {
+    this.geracaoPdf++;
+    this.imagemPagina.set('');
+    this.paginas.set(1);
     if (this.pdfUrl) URL.revokeObjectURL(this.pdfUrl);
     this.pdfUrl = null;
     this.pdfBlob = null;
@@ -771,6 +839,7 @@ export class CadastrarMemorandoRemessas {
 
   onPCSearch(event: Event): void {
     const value = (event as CustomEvent<{ value?: string | null }>).detail?.value ?? '';
+    this.fecharFornecedores();
     this.pcSearch.set(value);
     this.selectedWork.set(null);
     this.form.patchValue({ workId: null, costCenter: '', clientName: '', workName: '' });
@@ -850,7 +919,7 @@ export class CadastrarMemorandoRemessas {
       .pipe(
         map((memorando) => memorando),
         concatMap((memorando) =>
-          this.service.salvarNotas(memorando.id, this.notas()).pipe(map(() => memorando)),
+          this.service.salvarNotas(memorando.id, this.notas().map(({ sugerirFornecedor, ...nota }) => nota)).pipe(map(() => memorando)),
         ),
 
         concatMap((memorando) => {
