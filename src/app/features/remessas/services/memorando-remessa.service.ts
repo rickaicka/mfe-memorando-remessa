@@ -21,6 +21,13 @@ import {
   PaginatedResponse,
 } from '../models/memorando-remessa.models';
 
+export interface FornecedorNota {
+  id: number;
+  name: string;
+  trade_name: string;
+  document: string;
+}
+
 @Injectable({
   providedIn: 'root',
 })
@@ -166,8 +173,8 @@ export class MemorandoRemessaService {
   }
 
   buscarFornecedores(search: string) {
-    return this.http.get<{ names: string[] }>(
-      `${this.resourceUrl}/fornecedores/`, { params: { search } },
+    return this.http.get<{ suppliers: FornecedorNota[] }>(
+      `${this.resourceUrl}/fornecedores/`, { params: { search, detalhes: '1' } },
     );
   }
 

@@ -65,8 +65,8 @@
                   (input)="alterarNota(i, 'issuer_name', $any($event.target).value); buscarFornecedor(i, $any($event.target).value)" />
                 @if (linhaFornecedor() === i) {
                   @if (avisoFornecedor()) { <small role="status">{{ avisoFornecedor() }}</small> }
-                  @for (nome of fornecedores(); track nome) {
-                    <button class="mr-fornecedor-opcao" type="button" (click)="alterarNota(i, 'issuer_name', nome); fecharFornecedores()">{{ nome }}</button>
+                  @for (fornecedor of fornecedores(); track fornecedor.id) {
+                    <button class="mr-fornecedor-opcao" type="button" (click)="selecionarFornecedor(i, fornecedor)">{{ fornecedor.name }} @if (fornecedor.document) { <small> · {{ fornecedor.document }}</small> }</button>
                   }
                 }
               </div>

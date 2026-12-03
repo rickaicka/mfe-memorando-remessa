@@ -50,6 +50,10 @@ import {
   chatboxOutline,
   documentTextOutline,
   cameraOutline,
+  imagesOutline,
+  closeOutline,
+  saveOutline,
+  printOutline,
   addOutline,
   personOutline,
 } from 'ionicons/icons';
@@ -83,7 +87,7 @@ import {
   PaginatedResponse,
 } from '../../models/memorando-remessa.models';
 
-import { MemorandoRemessaService } from '../../services/memorando-remessa.service';
+import { type FornecedorNota, MemorandoRemessaService } from '../../services/memorando-remessa.service';
 
 interface OpcaoFormulario {
   id: number;
@@ -289,6 +293,10 @@ export class CadastrarMemorandoRemessas {
       chatboxOutline,
       documentTextOutline,
       cameraOutline,
+      imagesOutline,
+      closeOutline,
+      saveOutline,
+      printOutline,
       addOutline,
       personOutline,
     });
@@ -413,7 +421,7 @@ export class CadastrarMemorandoRemessas {
     );
   }
 
-  readonly fornecedores = signal<string[]>([]);
+  readonly fornecedores = signal<FornecedorNota[]>([]);
   readonly linhaFornecedor = signal<number | null>(null);
   readonly avisoFornecedor = signal('');
   private consultaFornecedor?: Subscription;
@@ -431,6 +439,19 @@ export class CadastrarMemorandoRemessas {
     }
   }
 
+  selecionarFornecedor(index: number, fornecedor: FornecedorNota): void {
+    const documento = fornecedor.document?.trim() ?? '';
+    const normalizado = documento.replace(/[./\s-]/g, '');
+    const cnpj = /^[A-Z0-9]{12}\d{2}$/i.test(normalizado) ? documento : '';
+    this.notas.update(notas => notas.map((nota, i) => i === index ? {
+      ...nota,
+      issuer_name: fornecedor.name,
+      trade_name: fornecedor.trade_name?.trim() || nota.trade_name,
+      issuer_document: cnpj || nota.issuer_document,
+    } : nota));
+    this.fecharFornecedores();
+  }
+
   buscarFornecedor(index: number, valor: string): void {
     this.fecharFornecedores();
     this.linhaFornecedor.set(index);
@@ -439,9 +460,9 @@ export class CadastrarMemorandoRemessas {
       switchMap(() => this.service.buscarFornecedores((valor ?? '').trim())),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
-      next: ({ names }) => {
-        this.fornecedores.set(names);
-        this.avisoFornecedor.set(names.length ? '' : 'Nenhum fornecedor ativo encontrado.');
+      next: ({ suppliers }) => {
+        this.fornecedores.set(suppliers);
+        this.avisoFornecedor.set(suppliers.length ? '' : 'Nenhum fornecedor ativo encontrado.');
       },
       error: () => this.avisoFornecedor.set('Falha na consulta. Você pode digitar a razão social.'),
     });
