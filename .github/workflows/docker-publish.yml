@@ -1,4 +1,4 @@
-name: Build e Deploy - Daruix Hub BFF
+name: Publicar imagem Docker - daruix-mfe-remessas
 
 on:
   push:
@@ -12,12 +12,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: daruix-bff-production
+  group: deploy-remessas
   cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: rickaicka/daruix-hub-bff
+  IMAGE_NAME: rickaicka/mfe-memorando-remessa
 
 jobs:
   build-and-push:
@@ -28,13 +28,13 @@ jobs:
       packages: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Configurar Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Login no GHCR
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -42,7 +42,7 @@ jobs:
 
       - name: Gerar tags
         id: metadata
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
@@ -51,7 +51,7 @@ jobs:
             type=sha,prefix=sha-
 
       - name: Build e push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           file: ./Dockerfile
@@ -61,8 +61,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  deploy:
-    name: Atualizar BFF na VPS
+  deploy-vps:
+    name: Deploy VPS - remessas
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -79,6 +79,16 @@ jobs:
           : "${VPS_HOST:?Configure VPS_HOST no environment production}"
           : "${VPS_USER:?Configure VPS_USER no environment production}"
           : "${VPS_SSH_KEY:?Configure VPS_SSH_KEY no environment production}"
+
+          if [[ "$VPS_USER" == *[[:space:]@/]* || "$VPS_USER" == -* ||
+                "$VPS_HOST" == *[[:space:]@/]* || "$VPS_HOST" == -* ]]; then
+            echo '::error::VPS_HOST ou VPS_USER inválido.'
+            exit 1
+          fi
+          if [[ ! "$VPS_PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$VPS_PORT < 1 || 10#$VPS_PORT > 65535 )); then
+            echo '::error::VPS_PORT inválida.'
+            exit 1
+          fi
 
           umask 077
           mkdir -p "$HOME/.ssh"
@@ -125,29 +135,25 @@ jobs:
           set -euo pipefail
           cd /opt/daruix-hub
 
-          docker compose -f compose.yml -f compose.source.yml pull bff
-          echo 'Conferindo e aplicando migrations pendentes na VPS...'
-          docker compose -f compose.yml -f compose.source.yml run --rm -T --no-deps \
-            --entrypoint python bff manage.py migrate --noinput
-          docker compose -f compose.yml -f compose.source.yml up -d --no-deps --force-recreate bff
-
-          echo 'Aguardando healthcheck...'
-          for i in $(seq 1 30); do
-            status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' daruix-hub-bff)"
-            case "$status" in
-              healthy)
-                echo 'BFF atualizado e saudavel'
-                exit 0
-                ;;
-              unhealthy|none)
-                echo "Healthcheck invalido: $status"
-                docker logs --tail=80 daruix-hub-bff
-                exit 1
-                ;;
-            esac
-            sleep 5
+          compose=(docker compose -f compose.yml -f compose.source.yml)
+          "${compose[@]}" pull remessas
+          "${compose[@]}" up -d --no-deps --force-recreate remessas
+          container_id="$("${compose[@]}" ps -q remessas)"
+          test -n "$container_id"
+          for attempt in $(seq 1 30); do
+            status="$(docker inspect -f '{{.State.Status}}' "$container_id")"
+            health="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$container_id")"
+            if [[ "$status" == running && ( "$health" == healthy || "$health" == none ) ]]; then
+              echo "Deploy de remessas concluído. Status=$status health=$health"
+              exit 0
+            fi
+            if [[ "$status" != running || "$health" == unhealthy ]]; then
+              docker logs --tail 80 "$container_id" || true
+              exit 1
+            fi
+            sleep 2
           done
-          echo 'Timeout aguardando healthcheck'
-          docker logs --tail=80 daruix-hub-bff
+          docker logs --tail 80 "$container_id" || true
+          echo 'Timeout aguardando healthcheck de remessas.' >&2
           exit 1
           REMOTE
