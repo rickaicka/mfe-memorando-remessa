@@ -34,30 +34,16 @@
         <p class="mr-hint">Fotografe ou importe XML/PDF e confira os dados reconhecidos antes de salvar.</p>
         <div class="mr-actions">
           <input #invoiceCamera class="visually-hidden" type="file" accept="image/*" capture="environment" (change)="capturarNota($event)" />
-          <input #invoiceGallery multiple class="visually-hidden" type="file" accept="image/*" (change)="capturarNota($event)" />
-          <input #invoiceFile multiple class="visually-hidden" type="file" accept=".xml,.pdf,.jpg,.jpeg,.png,.webp,application/xml,text/xml,application/pdf,image/*" (change)="capturarNota($event)" />
+          <input #invoiceGallery class="visually-hidden" type="file" accept="image/*" (change)="capturarNota($event)" />
+          <input #invoiceFile class="visually-hidden" type="file" accept=".xml,.pdf,.jpg,.jpeg,.png,.webp,application/xml,text/xml,application/pdf,image/*" (change)="capturarNota($event)" />
           <ion-button class="mr-mobile-add-invoice" mode="md" expand="block" fill="outline" [disabled]="readingNote() || processing()" (click)="abrirMenuNota()">{{ readingNote() ? 'Lendo nota…' : 'Adicionar nota fiscal' }}</ion-button>
-          <drx-button class="mr-desktop-read-invoice" variant="secondary" font="gothic" [disabled]="readingNote() || processing()" (click)="invoiceFile.click()"><app-hub-icon name="camera" /> {{ readingNote() ? 'Lendo nota…' : 'Ler notas fiscais' }}</drx-button>
+          <drx-button class="mr-desktop-read-invoice" variant="secondary" font="gothic" [disabled]="readingNote() || processing()" (click)="invoiceFile.click()"><app-hub-icon name="camera" /> {{ readingNote() ? 'Lendo nota…' : 'Ler nota fiscal' }}</drx-button>
           <drx-button variant="tertiary" font="gothic" [disabled]="processing()" (click)="adicionarNota()"><app-hub-icon name="circle-plus" /> Adicionar manualmente</drx-button>
         </div>
       </div>
       <div role="status" aria-live="polite" aria-atomic="true">
         @if (leituraStatus()) { <div class="mr-message">@if (readingNote()) { <ion-spinner name="crescent" /> } {{ leituraStatus() }}</div> }
       </div>
-      @if (falhasLeitura().length) {
-        <ul aria-label="Arquivos com erro de importação">
-          @for (item of falhasLeitura(); track item.id) {
-            <li><strong>{{ item.nome }}</strong> · {{ item.mensagem }}
-              @if (item.arquivo) {
-                <button type="button" [disabled]="readingNote() || processing()" (click)="repetirLeitura(item.id)">Enviar novamente</button>
-              } @else {
-                <input #substituto class="visually-hidden" type="file" accept=".xml,.pdf,.jpg,.jpeg,.png,.webp" (change)="substituirArquivo(item.id, substituto)" />
-                <button type="button" [disabled]="readingNote() || processing()" (click)="substituto.click()">Selecionar arquivo menor</button>
-              }
-            </li>
-          }
-        </ul>
-      }
       @if (!readingNote() && notas().length === 0) {
         <div class="mr-empty"><app-hub-icon name="file-text" /><strong>Nenhuma nota fiscal adicionada</strong><span>Importe uma nota ou cadastre-a manualmente.</span></div>
       }
@@ -72,7 +58,7 @@
               <div class="mr-field"><label>Número da NF <span class="mr-required">*</span></label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.number" (ionInput)="alterarNota(i, 'number', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label>Série</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.series" (ionInput)="alterarNota(i, 'series', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label [attr.for]="'emissao-' + i">Data de emissão da NF</label>
-                <div class="mr-data-nota"><span aria-hidden="true">{{ dataFormatada(nota.issue_date) }}</span><input class="mr-native" lang="pt-BR" type="date" [id]="'emissao-' + i" [value]="nota.issue_date || ''" (input)="alterarNota(i, 'issue_date', $any($event.target).value)" /></div>
+                <input class="mr-native" type="date" [id]="'emissao-' + i" [value]="nota.issue_date || ''" (input)="alterarNota(i, 'issue_date', $any($event.target).value)" />
               </div>
               <div class="mr-field" (focusout)="sairDoFornecedor($event)" (keydown.escape)="fecharFornecedores()">
                 <label [attr.for]="'emitente-' + i">Razão social</label>
@@ -87,12 +73,8 @@
                 }
               </div>
               <div class="mr-field"><label>Nome fantasia</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.trade_name" (ionInput)="alterarNota(i, 'trade_name', $any($event).detail.value ?? '')" /></div>
-              <div class="mr-field"><label [attr.for]="'doc-nota-' + i">CPF/CNPJ do emitente</label><input #docNota class="mr-native" [id]="'doc-nota-' + i" [value]="documentoFormatado(nota.issuer_document)" (input)="editarDocumento(i, docNota)" [attr.aria-invalid]="!documentoValido(nota.issuer_document)" [attr.aria-describedby]="documentoValido(nota.issuer_document) ? null : 'erro-doc-' + i" />
-                @if (!documentoValido(nota.issuer_document)) {
-                  <small [id]="'erro-doc-' + i">CPF/CNPJ inválido. Confira o documento do emitente.</small>
-                }
-              </div>
-              <div class="mr-field"><label [attr.for]="'valor-nota-' + i">Valor total (R$)</label><input #valorNota class="mr-native" [id]="'valor-nota-' + i" inputmode="numeric" [value]="valorFormatado(nota.total_value)" (input)="editarValor(i, valorNota)" /></div>
+              <div class="mr-field"><label>CNPJ do emitente</label><ion-input class="mr-control" mode="md" fill="outline" inputmode="numeric" [value]="nota.issuer_document" (ionInput)="alterarNota(i, 'issuer_document', $any($event).detail.value ?? '')" /></div>
+              <div class="mr-field"><label>Valor total (R$)</label><ion-input class="mr-control" mode="md" fill="outline" type="number" [value]="nota.total_value ?? ''" (ionInput)="alterarNota(i, 'total_value', $any($event).detail.value ?? '')" /></div>
             </div>
           </article>
         }
@@ -177,6 +159,6 @@
         </section>
       </ng-template>
     </ion-modal>
-    <ion-toast position="top" [color]="toastColor()" [isOpen]="toastOpen()" [message]="toastMessage()" [duration]="2500" (didDismiss)="toastOpen.set(false)" />
+    <ion-toast position="top" [isOpen]="toastOpen()" [message]="toastMessage()" [duration]="2500" (didDismiss)="toastOpen.set(false)" />
   </form>
 </section>
