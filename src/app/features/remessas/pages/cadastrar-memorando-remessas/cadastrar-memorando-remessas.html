@@ -34,15 +34,28 @@
         <p class="mr-hint">Fotografe ou importe XML/PDF e confira os dados reconhecidos antes de salvar.</p>
         <div class="mr-actions">
           <input #invoiceCamera class="visually-hidden" type="file" accept="image/*" capture="environment" (change)="capturarNota($event)" />
-          <input #invoiceGallery class="visually-hidden" type="file" accept="image/*" (change)="capturarNota($event)" />
-          <input #invoiceFile class="visually-hidden" type="file" accept=".xml,.pdf,.jpg,.jpeg,.png,.webp,application/xml,text/xml,application/pdf,image/*" (change)="capturarNota($event)" />
-          <ion-button class="mr-mobile-add-invoice" mode="md" expand="block" fill="outline" [disabled]="readingNote() || processing()" (click)="abrirMenuNota()">Adicionar nota fiscal</ion-button>
-          <drx-button class="mr-desktop-read-invoice" variant="secondary" font="gothic" [disabled]="readingNote() || processing()" (click)="invoiceFile.click()"><app-hub-icon name="camera" /> Ler nota fiscal</drx-button>
+          <input #invoiceGallery multiple class="visually-hidden" type="file" accept="image/*" (change)="capturarNota($event)" />
+          <input #invoiceFile multiple class="visually-hidden" type="file" accept=".xml,.pdf,.jpg,.jpeg,.png,.webp,application/xml,text/xml,application/pdf,image/*" (change)="capturarNota($event)" />
+          <ion-button class="mr-mobile-add-invoice" mode="md" expand="block" fill="outline" [disabled]="readingNote() || processing()" (click)="abrirMenuNota()">{{ readingNote() ? 'Lendo nota…' : 'Adicionar nota fiscal' }}</ion-button>
+          <drx-button class="mr-desktop-read-invoice" variant="secondary" font="gothic" [disabled]="readingNote() || processing()" (click)="invoiceFile.click()"><app-hub-icon name="camera" /> {{ readingNote() ? 'Lendo nota…' : 'Ler notas fiscais' }}</drx-button>
           <drx-button variant="tertiary" font="gothic" [disabled]="processing()" (click)="adicionarNota()"><app-hub-icon name="circle-plus" /> Adicionar manualmente</drx-button>
         </div>
       </div>
-      @if (readingNote()) { <div class="mr-message" role="status"><ion-spinner name="crescent" /> Analisando documento...</div> }
-      @if (notas().length === 0) {
+      <div role="status" aria-live="polite" aria-atomic="true">
+        @if (leituraStatus()) { <div class="mr-message">@if (readingNote()) { <ion-spinner name="crescent" /> } {{ leituraStatus() }}</div> }
+      </div>
+      @if (arquivosLeitura().length) {
+        <ul aria-label="Leituras de notas fiscais">
+          @for (item of arquivosLeitura(); track item.id) {
+            <li><strong>{{ item.nome }}</strong> · {{ item.mensagem }}
+              @if (item.estado === 'falha' && item.arquivo) {
+                <button type="button" [disabled]="readingNote() || processing()" (click)="repetirLeitura(item.id)">Tentar novamente</button>
+              }
+            </li>
+          }
+        </ul>
+      }
+      @if (!readingNote() && notas().length === 0) {
         <div class="mr-empty"><app-hub-icon name="file-text" /><strong>Nenhuma nota fiscal adicionada</strong><span>Importe uma nota ou cadastre-a manualmente.</span></div>
       }
       <div class="mr-invoice-list">
@@ -56,7 +69,7 @@
               <div class="mr-field"><label>Número da NF <span class="mr-required">*</span></label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.number" (ionInput)="alterarNota(i, 'number', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label>Série</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.series" (ionInput)="alterarNota(i, 'series', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label [attr.for]="'emissao-' + i">Data de emissão da NF</label>
-                <input class="mr-native" type="date" [id]="'emissao-' + i" [value]="nota.issue_date || ''" (input)="alterarNota(i, 'issue_date', $any($event.target).value)" />
+                <div class="mr-data-nota"><span aria-hidden="true">{{ dataFormatada(nota.issue_date) }}</span><input class="mr-native" lang="pt-BR" type="date" [id]="'emissao-' + i" [value]="nota.issue_date || ''" (input)="alterarNota(i, 'issue_date', $any($event.target).value)" /></div>
               </div>
               <div class="mr-field" (focusout)="sairDoFornecedor($event)" (keydown.escape)="fecharFornecedores()">
                 <label [attr.for]="'emitente-' + i">Razão social</label>
@@ -71,8 +84,8 @@
                 }
               </div>
               <div class="mr-field"><label>Nome fantasia</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.trade_name" (ionInput)="alterarNota(i, 'trade_name', $any($event).detail.value ?? '')" /></div>
-              <div class="mr-field"><label>CNPJ do emitente</label><ion-input class="mr-control" mode="md" fill="outline" inputmode="numeric" [value]="nota.issuer_document" (ionInput)="alterarNota(i, 'issuer_document', $any($event).detail.value ?? '')" /></div>
-              <div class="mr-field"><label>Valor total (R$)</label><ion-input class="mr-control" mode="md" fill="outline" type="number" [value]="nota.total_value ?? ''" (ionInput)="alterarNota(i, 'total_value', $any($event).detail.value ?? '')" /></div>
+              <div class="mr-field"><label [attr.for]="'doc-nota-' + i">CPF/CNPJ do emitente</label><input #docNota class="mr-native" [id]="'doc-nota-' + i" [value]="documentoFormatado(nota.issuer_document)" (input)="editarDocumento(i, docNota)" /></div>
+              <div class="mr-field"><label [attr.for]="'valor-nota-' + i">Valor total (R$)</label><input #valorNota class="mr-native" [id]="'valor-nota-' + i" inputmode="numeric" [value]="valorFormatado(nota.total_value)" (input)="editarValor(i, valorNota)" /></div>
             </div>
           </article>
         }
@@ -97,8 +110,8 @@
       <ng-container drxFooterStart><span class="mr-hint">{{ notas().length }} {{ notas().length === 1 ? 'nota fiscal' : 'notas fiscais' }} vinculadas</span></ng-container>
       <ng-container drxFooterAction>
         <drx-button variant="tertiary" font="gothic" [disabled]="!isEditing() || processing()" (click)="imprimir()"><app-hub-icon name="printer" /> Gerar PDF / Imprimir</drx-button>
-        <drx-button variant="secondary" font="gothic" [disabled]="processing() || loadingOptions() || loadingMemorando()" (click)="salvar()"><app-hub-icon name="save" /> Salvar memorando</drx-button>
-        <drx-button variant="primary" font="gothic" [disabled]="processing() || loadingOptions() || loadingMemorando()" (click)="enviar()"><app-hub-icon name="send" /> Enviar por e-mail</drx-button>
+        <drx-button variant="secondary" font="gothic" [disabled]="readingNote() || processing() || loadingOptions() || loadingMemorando()" (click)="salvar()"><app-hub-icon name="save" /> Salvar memorando</drx-button>
+        <drx-button variant="primary" font="gothic" [disabled]="readingNote() || processing() || loadingOptions() || loadingMemorando()" (click)="enviar()"><app-hub-icon name="send" /> Enviar por e-mail</drx-button>
       </ng-container>
     </drx-save-footer>
 
@@ -108,13 +121,13 @@
         <button class="mr-mobile-footer__save" type="button"
           aria-label="Abrir opções de salvar e imprimir"
           aria-haspopup="menu" [attr.aria-expanded]="menuSalvarAberto()"
-          [disabled]="processing() || loadingOptions() || loadingMemorando()"
+          [disabled]="readingNote() || processing() || loadingOptions() || loadingMemorando()"
           (click)="abrirMenuSalvar()">
           <span class="mr-mobile-footer__save-label">SALVAR</span>
           <span class="mr-mobile-footer__save-arrow" aria-hidden="true"><app-hub-icon name="chevron-down" /></span>
         </button>
         <button class="mr-mobile-footer__send" type="button"
-          [disabled]="processing() || loadingOptions() || loadingMemorando()"
+          [disabled]="readingNote() || processing() || loadingOptions() || loadingMemorando()"
           (click)="enviar()">ENVIAR</button>
       </div>
     </footer>

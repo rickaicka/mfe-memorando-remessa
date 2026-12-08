@@ -2,6 +2,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 
 import { inject, Injectable } from '@angular/core';
 
+import { Capacitor } from '@capacitor/core';
 import { Observable } from 'rxjs';
 
 import { environment } from '../../../../environments/environment';
@@ -28,13 +29,23 @@ export interface FornecedorNota {
   document: string;
 }
 
+function resolverApiRemessas(): string {
+  const url = globalThis.location;
+  if (url && !Capacitor.isNativePlatform() &&
+    ['http:', 'https:'].includes(url.protocol) &&
+    ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    return `${url.protocol}//${url.hostname}:8000/api`;
+  }
+  return environment.apiUrl.replace(/\/+$/, '');
+}
+
 @Injectable({
   providedIn: 'root',
 })
 export class MemorandoRemessaService {
   private readonly http = inject(HttpClient);
 
-  private readonly apiUrl = environment.apiUrl.replace(/\/+$/, '');
+  private readonly apiUrl = resolverApiRemessas();
 
   private readonly baseUrl = `${this.apiUrl}/memorando-remessas`;
 

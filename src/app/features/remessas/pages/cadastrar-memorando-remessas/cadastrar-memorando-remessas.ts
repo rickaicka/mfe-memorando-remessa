@@ -62,6 +62,7 @@ import {
   catchError,
   concatMap,
   finalize,
+  firstValueFrom,
   forkJoin,
   from,
   map,
@@ -88,6 +89,14 @@ import {
 } from '../../models/memorando-remessa.models';
 
 import { type FornecedorNota, MemorandoRemessaService } from '../../services/memorando-remessa.service';
+
+interface ArquivoLeitura {
+  id: number;
+  nome: string;
+  arquivo?: File;
+  estado: 'aguardando' | 'lendo' | 'concluido' | 'falha';
+  mensagem: string;
+}
 
 interface OpcaoFormulario {
   id: number;
@@ -182,7 +191,7 @@ export class CadastrarMemorandoRemessas {
       handler: () => this.invoiceGalleryInput?.nativeElement.click(),
     },
     {
-      text: 'Selecionar arquivo (XML/PDF)',
+      text: 'Selecionar arquivos (XML/PDF)',
       icon: 'document-text-outline',
       handler: () => this.invoiceFileInput?.nativeElement.click(),
     },
@@ -245,7 +254,10 @@ export class CadastrarMemorandoRemessas {
    */
   readonly existingAttachments = signal<MemorandoArquivo[]>([]);
 
-  readonly notas = signal<(MemorandoNotaFiscal & { sugerirFornecedor?: boolean })[]>([]);
+  readonly notas = signal<(MemorandoNotaFiscal & { sugerirFornecedor?: boolean; ordemLeitura?: number })[]>([]);
+  readonly arquivosLeitura = signal<ArquivoLeitura[]>([]);
+  private proximaLeitura = 0;
+  readonly leituraStatus = signal('');
   readonly readingNote = signal(false);
   readonly memorandoId = signal<number | null>(null);
 
@@ -342,6 +354,7 @@ export class CadastrarMemorandoRemessas {
       return;
     }
 
+    this.leituraStatus.set('Abrindo a câmera…');
     this.readingNote.set(true);
     let file: File;
     try {
@@ -361,6 +374,7 @@ export class CadastrarMemorandoRemessas {
         type: blob.type.startsWith('image/') ? blob.type : `image/${photo.format}`,
       });
     } catch (error) {
+      this.leituraStatus.set('');
       if (!this.destroyRef.destroyed && !/cancel(?:led|ed|amento)/i.test(String(error))) {
         this.exibirMensagem('Não foi possível abrir a câmera ou carregar a foto.');
       }
@@ -369,33 +383,82 @@ export class CadastrarMemorandoRemessas {
       this.readingNote.set(false);
     }
 
-    if (!this.destroyRef.destroyed) this.lerArquivoNota(file);
+    if (!this.destroyRef.destroyed) void this.processarSelecao([file]);
   }
 
   capturarNota(event: Event): void {
     const target = event.target as HTMLInputElement;
-    const file = target.files?.[0];
+    const arquivos = Array.from(target.files ?? []);
     target.value = '';
-    if (file) this.lerArquivoNota(file);
+    void this.processarSelecao(arquivos);
   }
 
-  private lerArquivoNota(file: File): void {
+  private async processarSelecao(arquivos: File[]): Promise<void> {
+    if (!arquivos.length || this.readingNote() || this.processing()) return;
+    const lote = arquivos.map((arquivo): ArquivoLeitura => ({
+      id: ++this.proximaLeitura, nome: arquivo.name, arquivo,
+      estado: 'aguardando', mensagem: 'Aguardando',
+    }));
+    this.arquivosLeitura.update(anteriores => [...anteriores, ...lote]);
+    await this.processarFila(lote);
+  }
+
+  repetirLeitura(id: number): void {
+    const item = this.arquivosLeitura().find(atual => atual.id === id);
+    if (!item?.arquivo || item.estado !== 'falha' || this.readingNote() || this.processing()) return;
+    void this.processarFila([item]);
+  }
+
+  private atualizarLeitura(id: number, dados: Partial<ArquivoLeitura>): void {
+    this.arquivosLeitura.update(lista => lista.map(item => item.id === id ? { ...item, ...dados } : item));
+  }
+
+  private async processarFila(lote: ArquivoLeitura[]): Promise<void> {
     this.readingNote.set(true);
-    this.service
-      .lerNota(file)
-      .pipe(
-        finalize(() => this.readingNote.set(false)),
-        takeUntilDestroyed(this.destroyRef),
-      )
-      .subscribe({
-        next: (result) => {
-          const { warnings, raw_text, id, ...note } = result;
-          this.notas.update((items) => [...items, { ...note, sugerirFornecedor: !note.issuer_name?.trim() }]);
-          this.exibirMensagem(warnings?.join(' ') || 'Confira os dados extraídos antes de salvar.');
-        },
-        error: (err: HttpErrorResponse) =>
-          this.exibirMensagem(this.obterMensagemErro(err, 'Não foi possível ler a nota.')),
-      });
+    let falhas = 0;
+    try {
+      for (const [indice, item] of lote.entries()) {
+        const arquivo = item.arquivo!;
+        this.leituraStatus.set(`${indice} de ${lote.length} processado(s) · Lendo ${item.nome}…`);
+        if (arquivo.size > 10 * 1024 * 1024) {
+          this.atualizarLeitura(item.id, { estado: 'falha', arquivo: undefined, mensagem: 'Excede 10 MB. Selecione um arquivo menor.' });
+          falhas++;
+          continue;
+        }
+        this.atualizarLeitura(item.id, { estado: 'lendo', mensagem: 'Lendo…' });
+        try {
+          const resultado = await firstValueFrom(this.service.lerNota(arquivo).pipe(takeUntilDestroyed(this.destroyRef)));
+          if (this.destroyRef.destroyed) return;
+          const { warnings, raw_text, id, ...nota } = resultado;
+          const campos = [nota.number, nota.series, nota.issue_date, nota.issuer_name,
+            nota.trade_name, nota.issuer_document, nota.total_value];
+          const preenchidos = campos.filter(valor => valor != null && String(valor).trim() !== '').length;
+          if (!preenchidos && !nota.access_key && !nota.description) {
+            this.atualizarLeitura(item.id, { estado: 'falha', mensagem: 'Nenhum campo reconhecido. Tente outra imagem ou importe o XML.' });
+            falhas++;
+            continue;
+          }
+          this.notas.update(notas => {
+            const posicao = notas.findIndex(atual => (atual.ordemLeitura ?? 0) > item.id);
+            const copia = notas.slice();
+            copia.splice(posicao < 0 ? copia.length : posicao, 0, {
+              ...nota, ordemLeitura: item.id, sugerirFornecedor: !nota.issuer_name?.trim(),
+            });
+            return copia;
+          });
+          this.atualizarLeitura(item.id, { estado: 'concluido', arquivo: undefined,
+            mensagem: [`${preenchidos} de 7 campos preenchidos.`, ...(warnings ?? [])].join(' ') });
+        } catch (erro) {
+          if (this.destroyRef.destroyed) return;
+          this.atualizarLeitura(item.id, { estado: 'falha',
+            mensagem: this.obterMensagemErro(erro as HttpErrorResponse, 'Não foi possível ler o arquivo.') });
+          falhas++;
+        }
+      }
+      this.leituraStatus.set(`Leitura finalizada · ${lote.length - falhas} de ${lote.length} importado(s).`);
+    } finally {
+      this.readingNote.set(false);
+    }
   }
 
   adicionarNota(): void {
@@ -413,6 +476,37 @@ export class CadastrarMemorandoRemessas {
         source: 'MANUAL',
       },
     ]);
+  }
+
+  readonly moedaNota = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
+
+  documentoFormatado(valor: string): string {
+    const doc = (valor ?? '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    if (/^\d{11}$/.test(doc)) return doc.replace(/^(...)(...)(...)(..)$/, '$1.$2.$3-$4');
+    if (doc.length === 14) return doc.replace(/^(..)(...)(...)(....)(..)$/, '$1.$2.$3/$4-$5');
+    return doc;
+  }
+
+  editarDocumento(i: number, campo: HTMLInputElement): void {
+    const valor = campo.value.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 14);
+    this.alterarNota(i, 'issuer_document', valor);
+    campo.value = this.documentoFormatado(valor);
+  }
+
+  editarValor(i: number, campo: HTMLInputElement): void {
+    const centavos = campo.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+    const valor = centavos ? centavos.padStart(3, '0').replace(/(\d{2})$/, '.$1') : '';
+    this.notas.update(notas => notas.map((nota, indice) => indice === i
+      ? { ...nota, total_value: valor || null } : nota));
+    campo.value = valor ? this.moedaNota.format(Number(valor)) : '';
+  }
+
+  valorFormatado(valor: string | null): string {
+    return valor == null || valor === '' ? '' : this.moedaNota.format(Number(valor));
+  }
+
+  dataFormatada(valor?: string | null): string {
+    return valor ? valor.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1') : 'dd/mm/aaaa';
   }
 
   alterarNota(index: number, field: keyof MemorandoNotaFiscal, value: string): void {
@@ -912,6 +1006,7 @@ export class CadastrarMemorandoRemessas {
   }
 
   private persistirMemorando(shouldSend: boolean): void {
+    if (this.readingNote()) return;
     if (!this.validarFormulario()) {
       return;
     }
@@ -940,7 +1035,7 @@ export class CadastrarMemorandoRemessas {
       .pipe(
         map((memorando) => memorando),
         concatMap((memorando) =>
-          this.service.salvarNotas(memorando.id, this.notas().map(({ sugerirFornecedor, ...nota }) => nota)).pipe(map(() => memorando)),
+          this.service.salvarNotas(memorando.id, this.notas().map(({ sugerirFornecedor, ordemLeitura, ...nota }) => nota)).pipe(map(() => memorando)),
         ),
 
         concatMap((memorando) => {

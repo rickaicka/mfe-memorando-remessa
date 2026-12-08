@@ -209,3 +209,9 @@
 
 .mr-fornecedor-opcao { width: 100%; padding: .625rem .75rem; text-align: left; overflow-wrap: anywhere; border: 1px solid var(--mr-border); border-radius: .375rem; background: white; color: inherit; font: inherit; cursor: pointer; }
 .mr-fornecedor-opcao:focus-visible, .mr-fornecedor-opcao:hover { background: var(--mr-bg); }
+
+.mr-data-nota { position: relative; }
+.mr-data-nota span { position: absolute; inset-inline-start: 13px; top: 50%; transform: translateY(-50%); z-index: 1; pointer-events: none; }
+.mr-data-nota:not(:focus-within) input { color: transparent; }
+.mr-data-nota:not(:focus-within) input::-webkit-datetime-edit { opacity: 0; }
+.mr-data-nota:focus-within span { visibility: hidden; }
