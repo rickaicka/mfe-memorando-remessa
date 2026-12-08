@@ -84,7 +84,11 @@
                 }
               </div>
               <div class="mr-field"><label>Nome fantasia</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.trade_name" (ionInput)="alterarNota(i, 'trade_name', $any($event).detail.value ?? '')" /></div>
-              <div class="mr-field"><label [attr.for]="'doc-nota-' + i">CPF/CNPJ do emitente</label><input #docNota class="mr-native" [id]="'doc-nota-' + i" [value]="documentoFormatado(nota.issuer_document)" (input)="editarDocumento(i, docNota)" /></div>
+              <div class="mr-field"><label [attr.for]="'doc-nota-' + i">CPF/CNPJ do emitente</label><input #docNota class="mr-native" [id]="'doc-nota-' + i" [value]="documentoFormatado(nota.issuer_document)" (input)="editarDocumento(i, docNota)" [attr.aria-invalid]="!documentoValido(nota.issuer_document)" [attr.aria-describedby]="documentoValido(nota.issuer_document) ? null : 'erro-doc-' + i" />
+                @if (!documentoValido(nota.issuer_document)) {
+                  <small [id]="'erro-doc-' + i">CPF/CNPJ inválido. Confira o documento do emitente.</small>
+                }
+              </div>
               <div class="mr-field"><label [attr.for]="'valor-nota-' + i">Valor total (R$)</label><input #valorNota class="mr-native" [id]="'valor-nota-' + i" inputmode="numeric" [value]="valorFormatado(nota.total_value)" (input)="editarValor(i, valorNota)" /></div>
             </div>
           </article>

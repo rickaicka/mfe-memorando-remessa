@@ -487,6 +487,27 @@ export class CadastrarMemorandoRemessas {
     return doc;
   }
 
+  documentoValido(valor?: string | null): boolean {
+    if (!valor?.trim()) return true;
+    const doc = valor.replace(/[./\s-]/g, '').toUpperCase();
+    let pesos: number[];
+    if (/^\d{11}$/.test(doc)) {
+      pesos = [11, 10, 9, 8, 7, 6, 5, 4, 3, 2];
+    } else if (/^[A-Z0-9]{12}\d{2}$/.test(doc)) {
+      pesos = [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2];
+    } else {
+      return false;
+    }
+    if (/^(.)\1+$/.test(doc)) return false;
+    return [1, 0].every(inicio => {
+      const base = doc.slice(0, -(inicio + 1));
+      const soma = Array.from(base).reduce((total, c, i) =>
+        total + (c.charCodeAt(0) - 48) * pesos[inicio + i], 0);
+      const resto = soma % 11;
+      return Number(doc[base.length]) === (resto < 2 ? 0 : 11 - resto);
+    });
+  }
+
   editarDocumento(i: number, campo: HTMLInputElement): void {
     const valor = campo.value.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 14);
     this.alterarNota(i, 'issuer_document', valor);
@@ -1180,6 +1201,11 @@ export class CadastrarMemorandoRemessas {
   }
 
   private validarFormulario(): boolean {
+    const invalida = this.notas().findIndex(nota => !this.documentoValido(nota.issuer_document));
+    if (invalida >= 0) {
+      this.exibirMensagem(`Revise o CPF/CNPJ do emitente da nota ${invalida + 1}.`);
+      return false;
+    }
     if (this.notas().length === 0 || this.notas().some((note) => !note.number.trim())) {
       this.exibirMensagem('Adicione pelo menos uma NF com número válido.');
       return false;
