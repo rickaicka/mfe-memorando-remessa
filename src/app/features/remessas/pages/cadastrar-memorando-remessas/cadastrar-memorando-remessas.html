@@ -44,12 +44,15 @@
       <div role="status" aria-live="polite" aria-atomic="true">
         @if (leituraStatus()) { <div class="mr-message">@if (readingNote()) { <ion-spinner name="crescent" /> } {{ leituraStatus() }}</div> }
       </div>
-      @if (arquivosLeitura().length) {
-        <ul aria-label="Leituras de notas fiscais">
-          @for (item of arquivosLeitura(); track item.id) {
+      @if (falhasLeitura().length) {
+        <ul aria-label="Arquivos com erro de importação">
+          @for (item of falhasLeitura(); track item.id) {
             <li><strong>{{ item.nome }}</strong> · {{ item.mensagem }}
-              @if (item.estado === 'falha' && item.arquivo) {
-                <button type="button" [disabled]="readingNote() || processing()" (click)="repetirLeitura(item.id)">Tentar novamente</button>
+              @if (item.arquivo) {
+                <button type="button" [disabled]="readingNote() || processing()" (click)="repetirLeitura(item.id)">Enviar novamente</button>
+              } @else {
+                <input #substituto class="visually-hidden" type="file" accept=".xml,.pdf,.jpg,.jpeg,.png,.webp" (change)="substituirArquivo(item.id, substituto)" />
+                <button type="button" [disabled]="readingNote() || processing()" (click)="substituto.click()">Selecionar arquivo menor</button>
               }
             </li>
           }
@@ -174,6 +177,6 @@
         </section>
       </ng-template>
     </ion-modal>
-    <ion-toast position="top" [isOpen]="toastOpen()" [message]="toastMessage()" [duration]="2500" (didDismiss)="toastOpen.set(false)" />
+    <ion-toast position="top" [color]="toastColor()" [isOpen]="toastOpen()" [message]="toastMessage()" [duration]="2500" (didDismiss)="toastOpen.set(false)" />
   </form>
 </section>

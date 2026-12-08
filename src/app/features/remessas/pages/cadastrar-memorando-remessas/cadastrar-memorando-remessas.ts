@@ -94,7 +94,7 @@ interface ArquivoLeitura {
   id: number;
   nome: string;
   arquivo?: File;
-  estado: 'aguardando' | 'lendo' | 'concluido' | 'falha';
+  estado: 'aguardando' | 'lendo' | 'falha';
   mensagem: string;
 }
 
@@ -221,6 +221,7 @@ export class CadastrarMemorandoRemessas {
 
   readonly error = signal<string | null>(null);
 
+  readonly toastColor = signal<'success' | undefined>(undefined);
   readonly toastOpen = signal<boolean>(false);
 
   readonly toastMessage = signal<string>('');
@@ -256,6 +257,7 @@ export class CadastrarMemorandoRemessas {
 
   readonly notas = signal<(MemorandoNotaFiscal & { sugerirFornecedor?: boolean; ordemLeitura?: number })[]>([]);
   readonly arquivosLeitura = signal<ArquivoLeitura[]>([]);
+  readonly falhasLeitura = computed(() => this.arquivosLeitura().filter(item => item.estado === 'falha'));
   private proximaLeitura = 0;
   readonly leituraStatus = signal('');
   readonly readingNote = signal(false);
@@ -403,6 +405,16 @@ export class CadastrarMemorandoRemessas {
     await this.processarFila(lote);
   }
 
+  substituirArquivo(id: number, campo: HTMLInputElement): void {
+    const arquivo = campo.files?.[0];
+    campo.value = '';
+    const item = this.arquivosLeitura().find(atual => atual.id === id);
+    if (!arquivo || !item || this.readingNote() || this.processing()) return;
+    const novo = { ...item, nome: arquivo.name, arquivo };
+    this.atualizarLeitura(id, novo);
+    void this.processarFila([novo]);
+  }
+
   repetirLeitura(id: number): void {
     const item = this.arquivosLeitura().find(atual => atual.id === id);
     if (!item?.arquivo || item.estado !== 'falha' || this.readingNote() || this.processing()) return;
@@ -446,8 +458,7 @@ export class CadastrarMemorandoRemessas {
             });
             return copia;
           });
-          this.atualizarLeitura(item.id, { estado: 'concluido', arquivo: undefined,
-            mensagem: [`${preenchidos} de 7 campos preenchidos.`, ...(warnings ?? [])].join(' ') });
+          this.arquivosLeitura.update(lista => lista.filter(atual => atual.id !== item.id));
         } catch (erro) {
           if (this.destroyRef.destroyed) return;
           this.atualizarLeitura(item.id, { estado: 'falha',
@@ -455,8 +466,13 @@ export class CadastrarMemorandoRemessas {
           falhas++;
         }
       }
-      this.leituraStatus.set(`Leitura finalizada · ${lote.length - falhas} de ${lote.length} importado(s).`);
+      const importadas = lote.length - falhas;
+      if (importadas > 0) {
+        this.exibirMensagem(importadas === 1 ? '1 nota importada com sucesso.' :
+          `${importadas} notas importadas com sucesso.`, 'success');
+      }
     } finally {
+      this.leituraStatus.set('');
       this.readingNote.set(false);
     }
   }
@@ -1364,7 +1380,8 @@ export class CadastrarMemorandoRemessas {
     return `${Date.now()}-${index}`;
   }
 
-  private exibirMensagem(message: string): void {
+  private exibirMensagem(message: string, color?: 'success'): void {
+    this.toastColor.set(color);
     this.toastMessage.set(message);
     this.toastOpen.set(false);
 
