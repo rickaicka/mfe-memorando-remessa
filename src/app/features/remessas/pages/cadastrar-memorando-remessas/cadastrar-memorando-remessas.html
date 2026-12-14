@@ -95,6 +95,32 @@
                 </details>
               }
             }
+            @if (podeLerAvancado(nota)) {
+              <div class="mr-invoice-advanced">
+                <drx-button variant="secondary" size="small" font="gothic" [disabled]="processing() || readingNote()" (click)="lerNotaAvancada(i)">
+                  @if (leituraAvancadaEm() === i) { <ion-spinner name="crescent" /> Analisando imagem… }
+                  @else { <app-hub-icon name="camera" /> Tentar leitura avançada com IA }
+                </drx-button>
+                <small>Somente os campos pendentes. Pode levar mais de um minuto.</small>
+              </div>
+            }
+            @if (propostaAvancada(); as proposta) {
+              @if (proposta.nota === nota) {
+                <div class="mr-invoice-advanced-review" role="status" aria-live="polite">
+                  <strong>Conferir sugestões da IA visual</strong>
+                  @for (aviso of proposta.resposta.warnings; track $index) { <small>{{ aviso }}</small> }
+                  @if (sugestoesAvancadas(nota); as sugestoes) {
+                    @if (sugestoes.length) {
+                      <dl>@for (item of sugestoes; track item.campo) { <dt>{{ item.label }}</dt><dd>{{ formatarSugestaoAvancada(item.campo, item.valor) }}</dd> }</dl>
+                      <div class="mr-invoice-advanced-actions">
+                        <drx-button variant="secondary" size="small" font="gothic" [disabled]="processing() || readingNote()" (click)="aplicarLeituraAvancada(i)">Conferi e aplicar</drx-button>
+                        <drx-button variant="tertiary" size="small" font="gothic" [disabled]="processing() || readingNote()" (click)="propostaAvancada.set(null)">Descartar</drx-button>
+                      </div>
+                    }
+                  }
+                </div>
+              }
+            }
             <div class="mr-invoice-grid">
               <div class="mr-field"><label>Número da NF <span class="mr-required">*</span></label><ion-input class="mr-control" mode="md" fill="outline" [disabled]="processing()" [value]="nota.number" (ionInput)="alterarNota(i, 'number', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label>Série</label><ion-input class="mr-control" mode="md" fill="outline" [disabled]="processing()" [value]="nota.series" (ionInput)="alterarNota(i, 'series', $any($event).detail.value ?? '')" /></div>

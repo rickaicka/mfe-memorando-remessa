@@ -22,6 +22,12 @@ import {
   PaginatedResponse,
 } from '../models/memorando-remessa.models';
 
+export type CampoLeituraAvancada = 'number' | 'issue_date' | 'issuer_name' | 'issuer_document' | 'total_value';
+export interface LeituraAvancadaNota {
+  suggestions: Partial<Record<CampoLeituraAvancada, string>>;
+  warnings: string[];
+}
+
 export interface FornecedorNota {
   id: number;
   name: string;
@@ -182,6 +188,19 @@ export class MemorandoRemessaService {
     body.append('file', file, file.name);
     if (memorandoId != null) body.append('memo_id', String(memorandoId));
     return this.http.post<LeituraNotaFiscal>(`${this.resourceUrl}/ler-nota/`, body);
+  }
+
+  lerNotaAvancada(file: File, nota: MemorandoNotaFiscal, memorandoId?: number | null): Observable<LeituraAvancadaNota> {
+    const body = new FormData();
+    body.append('file', file, file.name);
+    body.append('mode', 'advanced');
+    body.append('current', JSON.stringify({
+      number: nota.number, issue_date: nota.issue_date, issuer_name: nota.issuer_name,
+      issuer_document: nota.issuer_document, total_value: nota.total_value == null ? null : String(nota.total_value),
+      access_key: nota.access_key, description: (nota.description ?? '').slice(0, 1000),
+    }));
+    if (memorandoId != null) body.append('memo_id', String(memorandoId));
+    return this.http.post<LeituraAvancadaNota>(`${this.resourceUrl}/ler-nota/`, body);
   }
 
   salvarNotas(id: number, invoices: MemorandoNotaFiscal[], originals: (File | undefined)[] = []): Observable<MemorandoNotaFiscal[]> {

@@ -88,7 +88,7 @@ import {
   PaginatedResponse,
 } from '../../models/memorando-remessa.models';
 
-import { type FornecedorNota, MemorandoRemessaService } from '../../services/memorando-remessa.service';
+import { type CampoLeituraAvancada, type LeituraAvancadaNota, type FornecedorNota, MemorandoRemessaService } from '../../services/memorando-remessa.service';
 
 interface OpcaoFormulario {
   id: number;
@@ -440,7 +440,7 @@ export class CadastrarMemorandoRemessas {
           const { warnings, raw_text, id, ...note } = result;
           const campos = [note.number, note.issue_date, note.issuer_name, note.issuer_document, note.total_value];
           const encontrados = campos.filter(valor => valor != null && String(valor).trim() !== '').length;
-          if (!encontrados && !note.series && !note.trade_name && !note.access_key && !note.description) {
+          if (!encontrados && !note.series && !note.trade_name && !note.access_key && !note.description && !/\.(?:jpe?g|png|webp)$/i.test(file.name)) {
             this.leituraStatus.set(`Nenhum campo reconhecido em ${file.name}. Tente outra imagem, importe o XML ou adicione a nota manualmente.`);
             return;
           }
@@ -563,6 +563,85 @@ export class CadastrarMemorandoRemessas {
       },
       error: () => this.avisoFornecedor.set('Falha na consulta. Você pode digitar a razão social.'),
     });
+  }
+
+  // A proposta é ligada ao objeto da nota, não ao índice da sanfona.
+  readonly leituraAvancadaEm = signal<number | null>(null);
+  readonly propostaAvancada = signal<{ nota: MemorandoNotaFiscal; resposta: LeituraAvancadaNota } | null>(null);
+  private readonly camposAvancados: ReadonlyArray<{ campo: CampoLeituraAvancada; label: string }> = [
+    { campo: 'number', label: 'Número' }, { campo: 'issue_date', label: 'Emissão' },
+    { campo: 'issuer_name', label: 'Razão social' }, { campo: 'issuer_document', label: 'CPF/CNPJ' },
+    { campo: 'total_value', label: 'Valor total' },
+  ];
+
+  podeLerAvancado(nota: MemorandoNotaFiscal & { arquivoOriginal?: File }): boolean {
+    const file = nota.arquivoOriginal;
+    return !!file && /\.(?:jpe?g|png|webp)$/i.test(file.name) && !!this.pendenciasNota(nota);
+  }
+
+  sugestoesAvancadas(nota: MemorandoNotaFiscal): Array<{ campo: CampoLeituraAvancada; label: string; valor: string }> {
+    const proposta = this.propostaAvancada();
+    if (!proposta || proposta.nota !== nota) return [];
+    return this.camposAvancados.flatMap(({ campo, label }) => {
+      const valor = proposta.resposta.suggestions?.[campo];
+      return typeof valor === 'string' && valor.trim() && !String(nota[campo] ?? '').trim()
+        ? [{ campo, label, valor }] : [];
+    });
+  }
+
+  formatarSugestaoAvancada(campo: CampoLeituraAvancada, valor: string): string {
+    if (campo === 'issuer_document') return formatInvoiceDocument(valor);
+    if (campo === 'total_value') return 'R$ ' + formatInvoiceAmount(valor);
+    if (campo === 'issue_date') return valor.split('-').reverse().join('/');
+    return valor;
+  }
+
+  lerNotaAvancada(index: number): void {
+    const nota = this.notas()[index];
+    if (!nota || !nota.arquivoOriginal || !this.podeLerAvancado(nota) || this.processing() || this.readingNote()) return;
+    this.fecharFornecedores();
+    this.alertaNota.set('');
+    this.propostaAvancada.set(null);
+    this.leituraAvancadaEm.set(index);
+    this.processing.set(true);
+    this.leituraStatus.set('Leitura visual avançada em andamento. Pode levar mais de um minuto.');
+    this.service.lerNotaAvancada(nota.arquivoOriginal, nota, this.memorandoId()).pipe(
+      finalize(() => { this.leituraAvancadaEm.set(null); this.processing.set(false); }),
+      takeUntilDestroyed(this.destroyRef),
+    ).subscribe({
+      next: resposta => {
+        if (this.notas()[index] !== nota) {
+          this.leituraStatus.set('A nota mudou durante a leitura. Nenhuma sugestão aplicada.');
+          return;
+        }
+        this.propostaAvancada.set({ nota, resposta });
+        const count = this.sugestoesAvancadas(nota).length;
+        this.leituraStatus.set(count ? 'Confira as sugestões da IA no cartão da nota antes de aplicar.' : 'A leitura avançada não recuperou outros campos.');
+      },
+      error: (err: HttpErrorResponse) => {
+        this.leituraStatus.set(this.obterMensagemErro(err, 'Leitura avançada indisponível. Os dados atuais foram preservados.'));
+      },
+    });
+  }
+
+  aplicarLeituraAvancada(index: number): void {
+    if (this.processing() || this.readingNote()) return;
+    const nota = this.notas()[index];
+    const proposta = this.propostaAvancada();
+    if (!nota || !proposta || proposta.nota !== nota) return;
+    const sugestoes = this.sugestoesAvancadas(nota);
+    if (!sugestoes.length) return;
+    const updated = { ...nota };
+    for (const { campo, valor } of sugestoes) Object.assign(updated, { [campo]: valor });
+    if (this.notas().some((other, i) => i !== index && this.mesmaNota(other, updated))) {
+      this.alertaNota.set('As sugestões identificam uma nota já vinculada. Nenhum campo alterado.');
+      return;
+    }
+    updated.avisosLeitura = [...new Set([...(nota.avisosLeitura ?? []), ...(proposta.resposta.warnings ?? []), 'Campos sugeridos pela IA visual e aceitos pelo usuário; confira antes de salvar.'])];
+    updated.sugerirFornecedor = !updated.issuer_name?.trim();
+    this.notas.update(items => items.map((item, i) => i === index ? updated : item));
+    this.propostaAvancada.set(null);
+    this.leituraStatus.set(`${sugestoes.length} campo(s) preenchido(s) após conferência. Os dados anteriores foram mantidos.`);
   }
 
   pendenciasNota(nota: MemorandoNotaFiscal): string {
