@@ -1,6 +1,7 @@
+import { invoiceDocument, formatInvoiceDocument, formatInvoiceAmount, invoiceAmountFromInput } from './invoice-masks';
+import { HubPageBackComponent } from '../../../../shared/page-header/page-header-slots';
 import { HttpErrorResponse } from '@angular/common/http';
 
-import { Location } from '@angular/common';
 import { DomSanitizer, SafeResourceUrl } from '@angular/platform-browser';
 
 import {
@@ -105,7 +106,7 @@ interface ArquivoPendente {
 @Component({
   selector: 'app-cadastrar-memorando-remessas',
   standalone: true,
-  imports: [
+  imports: [HubPageBackComponent, 
     ReactiveFormsModule,
     IonInput,
     IonSpinner,
@@ -138,7 +139,6 @@ export class CadastrarMemorandoRemessas {
 
   private readonly activatedRoute = inject(ActivatedRoute);
 
-  private readonly location = inject(Location);
 
   private readonly destroyRef = inject(DestroyRef);
 
@@ -245,10 +245,45 @@ export class CadastrarMemorandoRemessas {
    */
   readonly existingAttachments = signal<MemorandoArquivo[]>([]);
 
-  readonly notas = signal<(MemorandoNotaFiscal & { sugerirFornecedor?: boolean })[]>([]);
+  readonly notas = signal<(MemorandoNotaFiscal & { sugerirFornecedor?: boolean; arquivoOriginal?: File; avisosLeitura?: string[] })[]>([]);
+  // Apenas o mobile usa a sanfona; o desktop mantém todos os cartões abertos.
+  readonly notaExpandida = signal<number | null>(null);
+
+  alternarNota(index: number): void {
+    this.fecharFornecedores();
+    this.notaExpandida.update(atual => atual === index ? null : index);
+  }
+
+  tipoArquivoNota(nota: MemorandoNotaFiscal & { arquivoOriginal?: File }): string {
+    const nome = nota.arquivoOriginal?.name || nota.original_file_name || '';
+    const extensao = /\.([a-z0-9]+)$/i.exec(nome.trim())?.[1].toUpperCase();
+    if (extensao === 'JPEG' || extensao === 'JPG') return 'JPG';
+    if (extensao && ['PDF', 'XML', 'PNG', 'WEBP'].includes(extensao)) return extensao;
+
+    // Para uploads sem extensão reconhecida, usa o MIME informado pelo navegador.
+    const mime = nota.arquivoOriginal?.type.toLowerCase().split(';')[0].trim();
+    switch (mime) {
+      case 'application/pdf': return 'PDF';
+      case 'application/xml':
+      case 'text/xml': return 'XML';
+      case 'image/jpeg': return 'JPG';
+      case 'image/png': return 'PNG';
+      case 'image/webp': return 'WEBP';
+    }
+    if (nome || nota.arquivoOriginal) return 'Arquivo';
+    return nota.source === 'MANUAL' ? 'Manual' : '';
+  }
+
+  private abrirUltimaNota(): void {
+    this.fecharFornecedores();
+    this.notaExpandida.set(this.notas().length - 1);
+  }
+
+  readonly alertaNota = signal('');
   readonly leituraStatus = signal('');
   readonly readingNote = signal(false);
   readonly memorandoId = signal<number | null>(null);
+  readonly revisao = signal(0);
 
   readonly isEditing = computed<boolean>(() => this.memorandoId() !== null);
 
@@ -324,7 +359,10 @@ export class CadastrarMemorandoRemessas {
   }
 
   voltar(): void {
-    this.location.back();
+    if (this.processing() || this.readingNote()) return;
+    if ((this.form.dirty || this.pendingAttachments().length > 0 || this.notas().some(nota => !!nota.arquivoOriginal)) &&
+        !window.confirm('Sair do memorando? Alterações não salvas serão descartadas.')) return;
+    void this.router.navigate(['lista'], { relativeTo: this.activatedRoute.parent });
   }
 
   salvar(): void {
@@ -383,7 +421,8 @@ export class CadastrarMemorandoRemessas {
   }
 
   private lerArquivoNota(file: File): void {
-    if (this.readingNote()) return;
+    if (this.readingNote() || this.processing()) return;
+    this.alertaNota.set('');
     if (file.size > 10 * 1024 * 1024) {
       this.leituraStatus.set('O arquivo excede o limite de 10 MB. Selecione outro arquivo.');
       return;
@@ -391,7 +430,7 @@ export class CadastrarMemorandoRemessas {
     this.leituraStatus.set(`Lendo ${file.name}…`);
     this.readingNote.set(true);
     this.service
-      .lerNota(file)
+      .lerNota(file, this.memorandoId())
       .pipe(
         finalize(() => this.readingNote.set(false)),
         takeUntilDestroyed(this.destroyRef),
@@ -399,23 +438,38 @@ export class CadastrarMemorandoRemessas {
       .subscribe({
         next: (result) => {
           const { warnings, raw_text, id, ...note } = result;
-          const campos = [note.number, note.series, note.issue_date, note.issuer_name,
-            note.trade_name, note.issuer_document, note.total_value];
+          const campos = [note.number, note.issue_date, note.issuer_name, note.issuer_document, note.total_value];
           const encontrados = campos.filter(valor => valor != null && String(valor).trim() !== '').length;
-          if (!encontrados && !note.access_key && !note.description) {
+          if (!encontrados && !note.series && !note.trade_name && !note.access_key && !note.description) {
             this.leituraStatus.set(`Nenhum campo reconhecido em ${file.name}. Tente outra imagem, importe o XML ou adicione a nota manualmente.`);
             return;
           }
-          this.leituraStatus.set(`${file.name} · ${encontrados} de 7 campos preenchidos. Confira a nota abaixo.`);
-          this.notas.update((items) => [...items, { ...note, sugerirFornecedor: !note.issuer_name?.trim() }]);
-          this.exibirMensagem(warnings?.join(' ') || 'Confira os dados extraídos antes de salvar.');
+          const existente = this.notas().findIndex(item => this.mesmaNota(item, note));
+          if (existente >= 0) {
+            const anterior = this.notas()[existente];
+            this.leituraStatus.set('');
+            this.alertaNota.set(`O documento nº ${anterior.number} já está na posição ${existente + 1} deste memorando, para o mesmo fornecedor. Para substituir a foto, remova a nota existente e importe novamente.`);
+            // O aviso inline possui role="alert" e fica ao lado do upload.
+            // Não duplicar a mensagem em um toast que cobre o cabeçalho mobile.
+            return;
+          }
+          this.leituraStatus.set(`${file.name} · ${encontrados} de 5 dados principais preenchidos. Confira a nota abaixo.`);
+          this.notas.update((items) => [...items, { ...note, arquivoOriginal: file, avisosLeitura: warnings ?? [], sugerirFornecedor: !note.issuer_name?.trim() }]);
+          this.abrirUltimaNota();
+          // Avisos de leitura ficam no cartão; não cobrir o cabeçalho com toast.
         },
-        error: (err: HttpErrorResponse) =>
-          this.leituraStatus.set(this.obterMensagemErro(err, 'Não foi possível ler a nota. Tente novamente.')),
+        error: (err: HttpErrorResponse) => {
+          const message = this.obterMensagemErro(err, 'Não foi possível ler a nota. Tente novamente.');
+          this.leituraStatus.set('');
+          this.alertaNota.set(message);
+          this.exibirMensagem(message);
+        },
       });
   }
 
   adicionarNota(): void {
+    if (this.processing()) return;
+    this.alertaNota.set('');
     this.notas.update((items) => [
       ...items,
       {
@@ -430,11 +484,33 @@ export class CadastrarMemorandoRemessas {
         source: 'MANUAL',
       },
     ]);
+    this.abrirUltimaNota();
+  }
+
+  readonly formatInvoiceDocument = formatInvoiceDocument;
+  readonly formatInvoiceAmount = formatInvoiceAmount;
+
+  alterarDocumentoNota(index: number, event: Event): void {
+    if (this.processing()) return;
+    const input = event.target as HTMLInputElement;
+    const value = invoiceDocument(input.value).replace(/[^A-Z0-9]/g, '').slice(0, 14);
+    input.value = formatInvoiceDocument(value);
+    this.alterarNota(index, 'issuer_document', value);
+  }
+
+  alterarValorNota(index: number, event: Event): void {
+    if (this.processing()) return;
+    const input = event.target as HTMLInputElement;
+    const value = invoiceAmountFromInput(input.value);
+    input.value = formatInvoiceAmount(value);
+    this.alterarNota(index, 'total_value', value ?? '');
   }
 
   alterarNota(index: number, field: keyof MemorandoNotaFiscal, value: string): void {
+    if (this.processing()) return;
+    this.alertaNota.set('');
     this.notas.update((items) =>
-      items.map((item, i) => (i === index ? { ...item, [field]: field === 'issue_date' && !value ? null : value } : item)),
+      items.map((item, i) => (i === index ? { ...item, [field]: (field === 'issue_date' || field === 'total_value') && !value ? null : value } : item)),
     );
   }
 
@@ -457,24 +533,28 @@ export class CadastrarMemorandoRemessas {
   }
 
   selecionarFornecedor(index: number, fornecedor: FornecedorNota): void {
+    if (this.processing()) return;
+    this.alertaNota.set('');
     const documento = fornecedor.document?.trim() ?? '';
     const normalizado = documento.replace(/[./\s-]/g, '');
-    const cnpj = /^[A-Z0-9]{12}\d{2}$/i.test(normalizado) ? documento : '';
+    const docFornecedor = /^(?:[A-Z0-9]{12}\d{2}|\d{11})$/i.test(normalizado) ? normalizado.toUpperCase() : '';
     this.notas.update(notas => notas.map((nota, i) => i === index ? {
       ...nota,
       issuer_name: fornecedor.name,
       trade_name: fornecedor.trade_name?.trim() || nota.trade_name,
-      issuer_document: cnpj || nota.issuer_document,
+      issuer_document: docFornecedor || (this.normalizarTexto(nota.issuer_name) === this.normalizarTexto(fornecedor.name) ? nota.issuer_document : ''),
     } : nota));
     this.fecharFornecedores();
   }
 
   buscarFornecedor(index: number, valor: string): void {
+    const termo = (valor ?? '').trim();
     this.fecharFornecedores();
+    if (termo.length < 3) return;
     this.linhaFornecedor.set(index);
     this.avisoFornecedor.set('Buscando fornecedores...');
     this.consultaFornecedor = timer(250).pipe(
-      switchMap(() => this.service.buscarFornecedores((valor ?? '').trim())),
+      switchMap(() => this.service.buscarFornecedores(termo)),
       takeUntilDestroyed(this.destroyRef),
     ).subscribe({
       next: ({ suppliers }) => {
@@ -485,8 +565,35 @@ export class CadastrarMemorandoRemessas {
     });
   }
 
+  pendenciasNota(nota: MemorandoNotaFiscal): string {
+    const pendencias = [!nota.number?.trim() && 'número', !nota.issue_date && 'emissão', !nota.issuer_name?.trim() && 'razão social', !nota.issuer_document?.trim() && 'CPF/CNPJ', (nota.total_value == null || String(nota.total_value).trim() === '') && 'valor'];
+    return pendencias.filter(Boolean).join(', ');
+  }
+
+  avisosNota(nota: { avisosLeitura?: string[]; number?: string; issuer_name?: string; issuer_document?: string; issue_date?: string | null; total_value?: string | null }): string[] {
+    const avisos = (nota.avisosLeitura ?? []).filter(aviso => {
+      const texto = aviso.toLocaleLowerCase('pt-BR');
+      if (!texto.startsWith('não foi possível identificar') && !texto.startsWith('não foi possível reconhecer')) return true;
+      if (/cpf|cnpj/.test(texto)) return !nota.issuer_document;
+      if (/locador|razão social|nome do prestador/.test(texto)) return !nota.issuer_name;
+      if (/data de emissão/.test(texto)) return !nota.issue_date;
+      if (/número/.test(texto)) return !nota.number;
+      if (/valor/.test(texto)) return nota.total_value == null || nota.total_value === '';
+      return true;
+    });
+    return [...new Set(avisos)];
+  }
+
   removerNota(index: number): void {
+    if (this.processing()) return;
+    this.fecharFornecedores();
+    this.alertaNota.set('');
+    const aberta = this.notaExpandida();
     this.notas.update((items) => items.filter((_, i) => i !== index));
+    const total = this.notas().length;
+    if (!total) this.notaExpandida.set(null);
+    else if (aberta === index) this.notaExpandida.set(Math.min(index, total - 1));
+    else if (aberta !== null && aberta > index) this.notaExpandida.set(aberta - 1);
   }
 
   /** Abre um visualizador real, com download alternativo se o PDF não renderizar. */
@@ -533,7 +640,9 @@ export class CadastrarMemorandoRemessas {
     }
     this.liberarPdf();
     const geracao = this.geracaoPdf;
-    this.pdfNome.set(`memorando-${id}.pdf`);
+    const code = this.form.controls.code.value || `memorando-${id}`;
+    const revision = this.revisao();
+    this.pdfNome.set(`${code}${revision > 0 ? `-R${String(revision).padStart(2, '0')}` : ''}.pdf`);
     this.pdfErro.set(null);
     this.pdfAberto.set(true);
     this.pdfCarregando.set(true);
@@ -929,7 +1038,8 @@ export class CadastrarMemorandoRemessas {
   }
 
   private persistirMemorando(shouldSend: boolean): void {
-    if (this.readingNote()) return;
+    if (this.readingNote() || this.processing()) return;
+    this.alertaNota.set('');
     if (!this.validarFormulario()) {
       return;
     }
@@ -956,10 +1066,23 @@ export class CadastrarMemorandoRemessas {
 
     request$
       .pipe(
-        map((memorando) => memorando),
-        concatMap((memorando) =>
-          this.service.salvarNotas(memorando.id, this.notas().map(({ sugerirFornecedor, ...nota }) => nota)).pipe(map(() => memorando)),
-        ),
+        tap(memorando => {
+          // Se a gravação das notas falhar, a próxima tentativa reaproveita o rascunho.
+          this.memorandoId.set(memorando.id);
+          this.revisao.set(memorando.revision ?? 0);
+          this.form.controls.code.setValue(memorando.code);
+        }),
+        concatMap(memorando => {
+          const notas = this.notas();
+          return this.service.salvarNotas(
+            memorando.id,
+            notas.map(({ sugerirFornecedor, arquivoOriginal, original_file_name, avisosLeitura, ...nota }) => ({ ...nota, issuer_document: invoiceDocument(nota.issuer_document) })),
+            notas.map(nota => nota.arquivoOriginal),
+          ).pipe(
+            tap(saved => this.notas.set(saved)),
+            concatMap(() => this.service.obterPorId(memorando.id)),
+          );
+        }),
 
         concatMap((memorando) => {
           if (!shouldSend) {
@@ -980,11 +1103,12 @@ export class CadastrarMemorandoRemessas {
           const wasCreated = existingId === null;
 
           this.memorandoId.set(memorando.id);
+          this.revisao.set(memorando.revision ?? 0);
 
           this.form.controls.code.setValue(memorando.code);
 
           this.existingAttachments.set(memorando.attachments ?? []);
-          if ((memorando.invoices ?? []).length > 0) this.notas.set(memorando.invoices);
+          this.notas.set(memorando.invoices ?? []);
 
           this.selectedPurposes.set(
             new Set(
@@ -1009,7 +1133,7 @@ export class CadastrarMemorandoRemessas {
 
           this.exibirMensagem(message);
 
-          if (wasCreated) {
+          if (this.activatedRoute.snapshot.paramMap.get('id') === null) {
             void this.router.navigate(['editar-memorando', memorando.id], {
               relativeTo: this.activatedRoute.parent,
 
@@ -1038,6 +1162,9 @@ export class CadastrarMemorandoRemessas {
           const message = this.obterMensagemErro(httpError, fallback);
 
           this.error.set(message);
+          if (httpError.error?.code === 'duplicate_invoice' || httpError.error?.code?.[0] === 'duplicate_invoice') {
+            this.alertaNota.set(message);
+          }
           this.exibirMensagem(message);
         },
       });
@@ -1102,9 +1229,52 @@ export class CadastrarMemorandoRemessas {
     };
   }
 
+  private mesmaNota(a: MemorandoNotaFiscal, b: MemorandoNotaFiscal): boolean {
+    const numero = (v: string) => {
+      const n = (v ?? '').replace(/[.\s-]/g, '').toUpperCase();
+      return /^\d+$/.test(n) ? n.replace(/^0+(?=\d)/, '') : n;
+    };
+    const documento = (v: string) => {
+      const doc = (v ?? '').replace(/[./\s-]/g, '').toUpperCase();
+      if (!doc || new Set(doc).size === 1) return '';
+      const pesos = /^\d{11}$/.test(doc)
+        ? [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]
+        : /^[A-Z0-9]{12}\d{2}$/.test(doc)
+          ? [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2] : [];
+      if (!pesos.length) return '';
+      const digito = (base: string, weights: number[]) => {
+        const resto = [...base].reduce((sum, c, i) => sum + (c.charCodeAt(0) - 48) * weights[i], 0) % 11;
+        return resto < 2 ? 0 : 11 - resto;
+      };
+      return digito(doc.slice(0, -2), pesos.slice(1)) === Number(doc.slice(-2, -1)) &&
+        digito(doc.slice(0, -1), pesos) === Number(doc.slice(-1)) ? doc : '';
+    };
+    const nome = (v: string) => this.normalizarTexto(v ?? '').replace(/[^\p{L}\p{N}]/gu, '');
+    if (!numero(a.number) || numero(a.number) !== numero(b.number)) return false;
+    const da = documento(a.issuer_document), db = documento(b.issuer_document);
+    return da && db ? da === db : !!nome(a.issuer_name) && nome(a.issuer_name) === nome(b.issuer_name);
+  }
+
   private validarFormulario(): boolean {
-    if (this.notas().length === 0 || this.notas().some((note) => !note.number.trim())) {
+    const semNumero = this.notas().findIndex(note => !note.number.trim());
+    if (this.notas().length === 0 || semNumero >= 0) {
+      if (semNumero >= 0) this.notaExpandida.set(semNumero);
       this.exibirMensagem('Adicione pelo menos uma NF com número válido.');
+      return false;
+    }
+    const notas = this.notas();
+    const semFornecedor = notas.findIndex(nota => !nota.issuer_name?.trim() && !nota.issuer_document?.trim());
+    if (semFornecedor >= 0) {
+      this.notaExpandida.set(semFornecedor);
+      this.alertaNota.set('Informe a razão social ou CPF/CNPJ do fornecedor de todas as notas.');
+      this.exibirMensagem(this.alertaNota());
+      return false;
+    }
+    const duplicada = notas.findIndex((nota, i) => notas.slice(0, i).some(other => this.mesmaNota(nota, other)));
+    if (duplicada >= 0) {
+      this.notaExpandida.set(duplicada);
+      this.alertaNota.set('Não é possível fazer esse upload. Número da nota e fornecedor já utilizados neste memorando.');
+      this.exibirMensagem(this.alertaNota());
       return false;
     }
     if (this.form.valid) {
@@ -1301,6 +1471,7 @@ export class CadastrarMemorandoRemessas {
   }
 
   private preencherFormularioEdicao(memorando: MemorandoRemessaDetalhe): void {
+    this.revisao.set(memorando.revision ?? 0);
     const primaryResponsible =
       memorando.responsible_users.find((responsible) => responsible.is_primary) ??
       memorando.responsible_users[0];
@@ -1333,6 +1504,7 @@ export class CadastrarMemorandoRemessas {
 
     this.existingAttachments.set(memorando.attachments ?? []);
     this.notas.set(memorando.invoices ?? []);
+    this.notaExpandida.set(this.notas().length ? 0 : null);
 
     if (memorando.legacy_work_id !== null) {
       // Preserva o vínculo e os dados já salvos, sem depender da busca de clientes.
@@ -1372,16 +1544,13 @@ export class CadastrarMemorandoRemessas {
 
     const errorObject = response as Record<string, unknown>;
 
-    const detail = errorObject['detail'];
-
-    if (typeof detail === 'string' && detail.trim()) {
-      return detail;
-    }
-
     const sendError = errorObject['send_error'];
-
     if (typeof sendError === 'string' && sendError.trim()) {
       return sendError;
+    }
+    const detail = errorObject['detail'];
+    if (typeof detail === 'string' && detail.trim()) {
+      return detail;
     }
 
     for (const value of Object.values(errorObject)) {

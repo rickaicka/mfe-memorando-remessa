@@ -12,7 +12,9 @@
     "build:device": "ng build --configuration=device",
     "build:mobile": "ng build --configuration=mobile",
     "watch": "ng build --watch --configuration=development",
-    "test": "ng test"
+    "test": "ng test",
+    "start:homol": "ng serve --configuration=homol-local",
+    "build:homol-local": "ng build --configuration=homol-local"
   },
   "private": true,
   "packageManager": "npm@11.13.0",

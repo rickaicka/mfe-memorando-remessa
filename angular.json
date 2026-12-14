@@ -39,6 +39,10 @@
             },
             "mobile": {
               "target": "daruix-mfe-remessas:esbuild:production,mobile"
+            },
+            "homol-local": {
+              "target": "daruix-mfe-remessas:esbuild:homol-local",
+              "dev": true
             }
           },
           "defaultConfiguration": "production"
@@ -61,6 +65,11 @@
               "target": "daruix-mfe-remessas:serve-original:device",
               "dev": true,
               "port": 4301
+            },
+            "homol-local": {
+              "target": "daruix-mfe-remessas:serve-original:homol-local",
+              "dev": true,
+              "port": 5203
             }
           },
           "defaultConfiguration": "development"
@@ -154,6 +163,21 @@
                   "with": "src/environments/environment.mobile.ts"
                 }
               ]
+            },
+            "homol-local": {
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.homol-local.ts"
+                }
+              ],
+              "optimization": false,
+              "extractLicenses": false,
+              "sourceMap": true,
+              "outputPath": {
+                "base": "dist/homol-local/daruix-mfe-remessas",
+                "browser": ""
+              }
             }
           },
           "defaultConfiguration": "production"
@@ -178,6 +202,14 @@
             },
             "device": {
               "buildTarget": "daruix-mfe-remessas:esbuild:device"
+            },
+            "homol-local": {
+              "buildTarget": "daruix-mfe-remessas:esbuild:homol-local",
+              "host": "127.0.0.1",
+              "port": 5203,
+              "headers": {
+                "Access-Control-Allow-Origin": "*"
+              }
             }
           },
           "defaultConfiguration": "development"

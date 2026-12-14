@@ -1,4 +1,5 @@
 <section class="mr-page" [attr.aria-busy]="loadingOptions() || loadingMemorando() || processing()">
+  <hub-page-back [disabled]="processing() || readingNote()" (backRequested)="voltar()" />
   <form class="mr-form" [formGroup]="form" (ngSubmit)="salvar()">
     @if (error()) { <div class="mr-message mr-message--error" role="alert">{{ error() }}</div> }
 
@@ -21,7 +22,7 @@
             </ul>
           }
         </div>
-        <div class="mr-field"><label for="mr-number">MR nº</label><ion-input id="mr-number" class="mr-control" mode="md" fill="outline" formControlName="code" /></div>
+        <div class="mr-field"><label for="mr-number">MR nº @if (revisao() > 0) { · Rev. {{ revisao().toString().padStart(2, '0') }} }</label><ion-input id="mr-number" class="mr-control" mode="md" fill="outline" formControlName="code" /></div>
         <div class="mr-field"><label for="mr-shipping">Data de envio</label><ion-input id="mr-shipping" class="mr-control" mode="md" fill="outline" type="date" formControlName="shippingDate" /></div>
         <div class="mr-field"><label for="mr-responsible">Responsável</label><ion-input id="mr-responsible" class="mr-control" mode="md" fill="outline" formControlName="responsible" /></div>
         <div class="mr-field mr-field--client"><label for="mr-client">Cliente</label><ion-input id="mr-client" class="mr-control" mode="md" fill="outline" formControlName="clientName" /></div>
@@ -29,9 +30,9 @@
       </div>
     </drx-card-square>
 
-    <drx-card-square nome="Notas fiscais" icone="file-text" color="red">
+    <drx-card-square class="mr-invoices-card" nome="Notas fiscais" icone="file-text" color="red">
       <div class="mr-section-toolbar">
-        <p class="mr-hint">Fotografe ou importe XML/PDF e confira os dados reconhecidos antes de salvar.</p>
+        <p class="mr-hint">Fotografe ou importe XML/PDF e confira os dados reconhecidos. O arquivo original será anexado ao e-mail.</p>
         <div class="mr-actions">
           <input #invoiceCamera class="visually-hidden" type="file" accept="image/*" capture="environment" (change)="capturarNota($event)" />
           <input #invoiceGallery class="visually-hidden" type="file" accept="image/*" (change)="capturarNota($event)" />
@@ -41,6 +42,7 @@
           <drx-button variant="tertiary" font="gothic" [disabled]="processing()" (click)="adicionarNota()"><app-hub-icon name="circle-plus" /> Adicionar manualmente</drx-button>
         </div>
       </div>
+      @if (alertaNota()) { <div class="mr-message mr-message--error" role="alert">{{ alertaNota() }}</div> }
       <div role="status" aria-live="polite" aria-atomic="true">
         @if (leituraStatus()) { <div class="mr-message">@if (readingNote()) { <ion-spinner name="crescent" /> } {{ leituraStatus() }}</div> }
       </div>
@@ -49,32 +51,72 @@
       }
       <div class="mr-invoice-list">
         @for (nota of notas(); track $index; let i = $index) {
-          <article class="mr-invoice">
-            <header class="mr-invoice__header">
+          <article class="mr-invoice" [class.mr-invoice--collapsed]="notaExpandida() !== i">
+            <button class="mr-invoice-toggle" type="button" [attr.aria-expanded]="notaExpandida() === i"
+              [attr.aria-controls]="'mr-invoice-body-' + i" (click)="alternarNota(i)">
+              <span class="mr-invoice__index">{{ i + 1 }}</span>
+              <span class="mr-invoice-toggle__content">
+                <span class="mr-invoice-toggle__heading">
+                  <strong>{{ nota.number ? 'NF ' + nota.number : 'Nova nota fiscal' }}</strong>
+                  @if (tipoArquivoNota(nota); as tipo) {
+                    <span class="mr-invoice-type" [attr.aria-label]="tipo === 'Manual' ? 'Cadastro manual' : 'Tipo de arquivo: ' + tipo">{{ tipo }}</span>
+                  }
+                </span>
+                <span class="mr-invoice-toggle__supplier">{{ nota.issuer_name || 'Fornecedor não informado' }}</span>
+                <span class="mr-invoice-toggle__meta">
+                  @if (nota.total_value != null && nota.total_value !== '') {
+                    <span class="mr-invoice-toggle__amount">R$ {{ formatInvoiceAmount(nota.total_value) }}</span>
+                  } @else {
+                    <span>Valor pendente</span>
+                  }
+                  @if (pendenciasNota(nota)) {
+                    <span class="mr-invoice-toggle__pending">Conferir dados</span>
+                  }
+                </span>
+              </span>
+              <span class="mr-invoice-toggle__chevron" aria-hidden="true"></span>
+            </button>
+            <header class="mr-invoice__header mr-invoice__header--desktop">
               <div class="mr-invoice__title"><span class="mr-invoice__index">{{ i + 1 }}</span><div><strong>{{ nota.number ? 'NF ' + nota.number : 'Nova nota fiscal' }}</strong><small>{{ nota.issuer_name || 'Preencha os dados da nota' }}</small></div></div>
-              <drx-button variant="tertiary" font="gothic" [disabled]="processing()" (click)="removerNota(i)"><app-hub-icon name="trash" /> Remover</drx-button>
+              <drx-button class="mr-invoice-remove" variant="tertiary" size="small" font="gothic" [disabled]="processing()" (click)="removerNota(i)"><app-hub-icon name="trash" /> Remover</drx-button>
             </header>
+            <div class="mr-invoice-body" [id]="'mr-invoice-body-' + i">
+              <div class="mr-invoice-mobile-actions">
+                <drx-button class="mr-invoice-remove" variant="tertiary" size="small" font="gothic" [disabled]="processing()" (click)="removerNota(i)"><app-hub-icon name="trash" /> Remover</drx-button>
+              </div>
+            @if (nota.arquivoOriginal || nota.original_file_name) {
+              <p class="mr-hint mr-invoice-file"><app-hub-icon name="file-text" /> Arquivo original: {{ nota.arquivoOriginal?.name || nota.original_file_name }}</p>
+            }
+            @if (avisosNota(nota); as avisos) {
+              @if (avisos.length) {
+                <details class="mr-invoice-review">
+                  <summary><span class="mr-review-title"><strong>Conferir leitura</strong><small>{{ pendenciasNota(nota) ? 'Pendências: ' + pendenciasNota(nota) : 'Confira as sugestões e os dados do documento' }}</small></span><span class="mr-review-count">{{ avisos.length }}</span><span class="mr-review-chevron" aria-hidden="true">⌄</span></summary>
+                  <ul>@for (aviso of avisos; track $index) { <li>{{ aviso }}</li> }</ul>
+                </details>
+              }
+            }
             <div class="mr-invoice-grid">
-              <div class="mr-field"><label>Número da NF <span class="mr-required">*</span></label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.number" (ionInput)="alterarNota(i, 'number', $any($event).detail.value ?? '')" /></div>
-              <div class="mr-field"><label>Série</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.series" (ionInput)="alterarNota(i, 'series', $any($event).detail.value ?? '')" /></div>
+              <div class="mr-field"><label>Número da NF <span class="mr-required">*</span></label><ion-input class="mr-control" mode="md" fill="outline" [disabled]="processing()" [value]="nota.number" (ionInput)="alterarNota(i, 'number', $any($event).detail.value ?? '')" /></div>
+              <div class="mr-field"><label>Série</label><ion-input class="mr-control" mode="md" fill="outline" [disabled]="processing()" [value]="nota.series" (ionInput)="alterarNota(i, 'series', $any($event).detail.value ?? '')" /></div>
               <div class="mr-field"><label [attr.for]="'emissao-' + i">Data de emissão da NF</label>
-                <input class="mr-native" type="date" [id]="'emissao-' + i" [value]="nota.issue_date || ''" (input)="alterarNota(i, 'issue_date', $any($event.target).value)" />
+                <input class="mr-native" type="date" [id]="'emissao-' + i" [disabled]="processing()" [value]="nota.issue_date || ''" (input)="alterarNota(i, 'issue_date', $any($event.target).value)" />
               </div>
               <div class="mr-field" (focusout)="sairDoFornecedor($event)" (keydown.escape)="fecharFornecedores()">
                 <label [attr.for]="'emitente-' + i">Razão social</label>
-                <input class="mr-native" [id]="'emitente-' + i" autocomplete="off" [value]="nota.issuer_name"
+                <input class="mr-native" [id]="'emitente-' + i" autocomplete="off" placeholder="Nome, fantasia ou CPF/CNPJ" [disabled]="processing()" [value]="nota.issuer_name"
                   (focus)="buscarFornecedor(i, nota.issuer_name)"
                   (input)="alterarNota(i, 'issuer_name', $any($event.target).value); buscarFornecedor(i, $any($event.target).value)" />
                 @if (linhaFornecedor() === i) {
                   @if (avisoFornecedor()) { <small role="status">{{ avisoFornecedor() }}</small> }
                   @for (fornecedor of fornecedores(); track fornecedor.id) {
-                    <button class="mr-fornecedor-opcao" type="button" (click)="selecionarFornecedor(i, fornecedor)">{{ fornecedor.name }} @if (fornecedor.document) { <small> · {{ fornecedor.document }}</small> }</button>
+                    <button class="mr-fornecedor-opcao" type="button" (click)="selecionarFornecedor(i, fornecedor)">{{ fornecedor.name }} @if (fornecedor.document) { <small> · {{ formatInvoiceDocument(fornecedor.document) }}</small> }</button>
                   }
                 }
               </div>
-              <div class="mr-field"><label>Nome fantasia</label><ion-input class="mr-control" mode="md" fill="outline" [value]="nota.trade_name" (ionInput)="alterarNota(i, 'trade_name', $any($event).detail.value ?? '')" /></div>
-              <div class="mr-field"><label>CNPJ do emitente</label><ion-input class="mr-control" mode="md" fill="outline" inputmode="numeric" [value]="nota.issuer_document" (ionInput)="alterarNota(i, 'issuer_document', $any($event).detail.value ?? '')" /></div>
-              <div class="mr-field"><label>Valor total (R$)</label><ion-input class="mr-control" mode="md" fill="outline" type="number" [value]="nota.total_value ?? ''" (ionInput)="alterarNota(i, 'total_value', $any($event).detail.value ?? '')" /></div>
+              <div class="mr-field"><label>Nome fantasia</label><ion-input class="mr-control" mode="md" fill="outline" [disabled]="processing()" [value]="nota.trade_name" (ionInput)="alterarNota(i, 'trade_name', $any($event).detail.value ?? '')" /></div>
+              <div class="mr-field"><label [attr.for]="'documento-' + i">CPF/CNPJ do emitente</label><input class="mr-native mr-invoice-mask" [id]="'documento-' + i" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="00.000.000/0000-00" [disabled]="processing()" [value]="formatInvoiceDocument(nota.issuer_document)" (input)="alterarDocumentoNota(i, $event)" /></div>
+              <div class="mr-field"><label [attr.for]="'valor-' + i">Valor total (R$)</label><input class="mr-native mr-invoice-mask mr-invoice-amount" [id]="'valor-' + i" type="text" inputmode="numeric" autocomplete="off" placeholder="0,00" [disabled]="processing()" [value]="formatInvoiceAmount(nota.total_value)" (input)="alterarValorNota(i, $event)" /></div>
+            </div>
             </div>
           </article>
         }
