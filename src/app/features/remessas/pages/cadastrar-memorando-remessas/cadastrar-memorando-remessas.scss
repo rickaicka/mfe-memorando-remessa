@@ -305,7 +305,7 @@
   flex-direction: column;
   align-items: flex-start;
   gap: 8px;
-  margin: 10px 0 14px;
+  margin: 10px 16px 14px;
   min-width: 0;
 }
 .mr-invoice-advanced small, .mr-invoice-advanced-review small { font-size: .8rem; line-height: 1.4; }
@@ -315,3 +315,7 @@
 .mr-invoice-advanced-review dt { font-weight: 600; }
 .mr-invoice-advanced-review dd { margin: 0; overflow-wrap: anywhere; }
 .mr-invoice-advanced-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+@media (max-width: 767px) {
+  .mr-invoice-advanced, .mr-invoice-advanced-review { margin-inline: 12px; }
+}
