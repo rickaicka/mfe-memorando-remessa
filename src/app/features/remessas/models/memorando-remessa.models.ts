@@ -271,6 +271,7 @@ export interface MemorandoNotaFiscal {
   access_key: string;
   description: string;
   source: 'XML' | 'OCR' | 'MANUAL';
+  original_file_name?: string;
 }
 export interface LeituraNotaFiscal extends MemorandoNotaFiscal {
   warnings: string[];

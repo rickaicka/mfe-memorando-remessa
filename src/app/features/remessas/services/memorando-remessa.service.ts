@@ -22,6 +22,12 @@ import {
   PaginatedResponse,
 } from '../models/memorando-remessa.models';
 
+export type CampoLeituraAvancada = 'number' | 'issue_date' | 'issuer_name' | 'issuer_document' | 'total_value';
+export interface LeituraAvancadaNota {
+  suggestions: Partial<Record<CampoLeituraAvancada, string>>;
+  warnings: string[];
+}
+
 export interface FornecedorNota {
   id: number;
   name: string;
@@ -30,13 +36,17 @@ export interface FornecedorNota {
 }
 
 function resolverApiRemessas(): string {
+  const configuredApi = environment.apiUrl.replace(/\/+$/, '');
+  // A URL absoluta do environment tem prioridade (inclusive HML, emulator e device).
+  if (/^https?:\/\//i.test(configuredApi)) return configuredApi;
+
   const url = globalThis.location;
   if (url && !Capacitor.isNativePlatform() &&
     ['http:', 'https:'].includes(url.protocol) &&
     ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
     return `${url.protocol}//${url.hostname}:8000/api`;
   }
-  return environment.apiUrl.replace(/\/+$/, '');
+  return configuredApi;
 }
 
 @Injectable({
@@ -173,14 +183,37 @@ export class MemorandoRemessaService {
     });
   }
 
-  lerNota(file: File): Observable<LeituraNotaFiscal> {
+  lerNota(file: File, memorandoId?: number | null): Observable<LeituraNotaFiscal> {
     const body = new FormData();
     body.append('file', file, file.name);
+    if (memorandoId != null) body.append('memo_id', String(memorandoId));
     return this.http.post<LeituraNotaFiscal>(`${this.resourceUrl}/ler-nota/`, body);
   }
 
-  salvarNotas(id: number, invoices: MemorandoNotaFiscal[]): Observable<MemorandoNotaFiscal[]> {
-    return this.http.put<MemorandoNotaFiscal[]>(`${this.resourceUrl}/${id}/notas/`, { invoices });
+  lerNotaAvancada(file: File, nota: MemorandoNotaFiscal, memorandoId?: number | null): Observable<LeituraAvancadaNota> {
+    const body = new FormData();
+    body.append('file', file, file.name);
+    body.append('mode', 'advanced');
+    body.append('current', JSON.stringify({
+      number: nota.number, issue_date: nota.issue_date, issuer_name: nota.issuer_name,
+      issuer_document: nota.issuer_document, total_value: nota.total_value == null ? null : String(nota.total_value),
+      access_key: nota.access_key, description: (nota.description ?? '').slice(0, 1000),
+    }));
+    if (memorandoId != null) body.append('memo_id', String(memorandoId));
+    return this.http.post<LeituraAvancadaNota>(`${this.resourceUrl}/ler-nota/`, body);
+  }
+
+  salvarNotas(id: number, invoices: MemorandoNotaFiscal[], originals: (File | undefined)[] = []): Observable<MemorandoNotaFiscal[]> {
+    const url = `${this.resourceUrl}/${id}/notas/`;
+    if (!originals.some(Boolean)) {
+      return this.http.put<MemorandoNotaFiscal[]>(url, { invoices });
+    }
+    const body = new FormData();
+    body.append('invoices', JSON.stringify(invoices));
+    originals.forEach((file, index) => {
+      if (file) body.append(`invoice_file_${index}`, file, file.name);
+    });
+    return this.http.put<MemorandoNotaFiscal[]>(url, body);
   }
 
   buscarFornecedores(search: string) {

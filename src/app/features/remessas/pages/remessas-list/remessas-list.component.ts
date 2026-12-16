@@ -1,3 +1,4 @@
+import { HubPageActionComponent, HubHeaderSlotDirective } from '../../../../shared/page-header/page-header-slots';
 import { Location } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 
@@ -72,7 +73,7 @@ interface MemorandoConsultaResult {
   templateUrl: './remessas-list.component.html',
   styleUrl: './remessas-list.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [
+  imports: [HubPageActionComponent, HubHeaderSlotDirective, 
     IonInput,
     IonSelect,
     IonSelectOption,
@@ -128,7 +129,7 @@ export class MemorandoRemessaListaComponent {
 
   readonly tableColumns = [
     { key: 'code', label: 'Memorando', value: (row: MemorandoRemessaResumo) => row.code, width: '170px', sortable: false, filterable: false },
-    { key: 'revision', label: 'Rev.', value: (row: MemorandoRemessaResumo) => row.revision, width: '70px', sortable: false, filterable: false, align: 'center' as const },
+    { key: 'revision', label: 'Rev.', value: (row: MemorandoRemessaResumo) => row.revision > 0 ? String(row.revision).padStart(2, '0') : '', width: '70px', sortable: false, filterable: false, align: 'center' as const },
     { key: 'cost_center', label: 'PC', value: (row: MemorandoRemessaResumo) => row.cost_center, width: '115px', sortable: false, filterable: false },
     { key: 'work_name', label: 'Obra', value: (row: MemorandoRemessaResumo) => row.work_name, sortable: false, filterable: false },
     { key: 'client_name', label: 'Cliente', value: (row: MemorandoRemessaResumo) => row.client_name, sortable: false, filterable: false },

@@ -1,16 +1,14 @@
 <main class="memorando-lista">
-  <header class="mr-heading">
-    <div class="mr-heading__actions">
-      @if (selecionados().size > 0) {
-        <drx-button variant="tertiary" font="gothic" (click)="excluirMemorandos()">
-          <app-hub-icon name="trash" /> Excluir selecionados ({{ selecionados().size }})
-        </drx-button>
-      }
-      <drx-button variant="primary" font="gothic" (click)="novoMemorando()">
-        <app-hub-icon name="plus" /> Novo memorando
-      </drx-button>
-    </div>
-  </header>
+  <ng-template hubHeaderSlot="actions">
+    @if (selecionados().size > 0) {
+      <hub-page-action variant="tertiary" (actionRequested)="excluirMemorandos()">
+        <app-hub-icon name="trash" /> Excluir selecionados ({{ selecionados().size }})
+      </hub-page-action>
+    }
+    <hub-page-action variant="primary" (actionRequested)="novoMemorando()">
+      <app-hub-icon name="plus" /> Novo memorando
+    </hub-page-action>
+  </ng-template>
 
   <section class="mr-filters" aria-label="Filtros dos memorandos">
     <button type="button" class="mr-filters__toggle" [attr.aria-expanded]="filtrosAbertos()" (click)="alternarFiltros()">
@@ -96,7 +94,7 @@
               <div class="mr-mobile-card__heading">
                 <div class="mr-mobile-card__heading-copy">
                   <strong>{{ memorando.code }}</strong>
-                  <small>{{ memorando.cost_center }} · Rev. {{ memorando.revision }}</small>
+                  <small>{{ memorando.cost_center }} @if (memorando.revision > 0) { · Rev. {{ memorando.revision.toString().padStart(2, '0') }} }</small>
                 </div>
                 <span class="mr-mobile-status" [attr.data-status]="memorando.status">{{ memorando.status_label }}</span>
               </div>
